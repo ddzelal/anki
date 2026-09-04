@@ -25,38 +25,35 @@ Levo su lekcije, desno reči te lekcije.
 
 ## 2. Raspored — ko šta i kada vidi
 
-Ovo je srce sistema. Matrica: **red = lekcija, kolona = grupa** (ispod imena grupe piše iz kog je kursa).
+**Jedna grupa, jedan ekran.** Ceo posao je u tri koraka:
 
-| polje | značenje |
-|---|---|
-| 🟩 zeleno ✓ | lekcija je otvorena toj grupi **sada** |
-| 🟨 žuto ⏱ | otvoriće se **na upisani datum**, sama |
-| ⬜ sivo | zatvoreno |
+**1. Izaberi kurs** iz padajuće liste → **2. izaberi grupu** → **3. reci dokle je stigla.**
 
-- **Klik na kvadratić** otvara ili zatvara lekciju.
-- **Datum** pored kvadratića zakazuje otvaranje. Ostavi prazno = otvoreno odmah.
-  Tako možeš unapred rasporediti ceo semestar i više se ne vraćati.
+Glavni potez je jedan izbor: **„Otvoreno do: `Lekcija 5`"**. To otvori lekcije 1–5 i zatvori
+ostale. Kad grupa napreduje, promeniš na `Lekcija 6` i gotovo.
 
-> **Zatvaranje lekcije ne oduzima napredak.** Student koji je već počeo tu lekciju nastavlja da
-> ponavlja svoje reči. Zatvaranje samo sprečava da dobije **nove** reči iz nje.
+Ispod stoji spisak svih lekcija sa prekidačem, za izuzetke — ako nekoj grupi treba baš
+određena lekcija van niza, uključi je ručno.
 
----
+Pored svake otvorene lekcije je i **polje za datum**: upiši datum i lekcija se otvara sama
+tog dana (dotle piše „čeka"). Prazno = otvoreno odmah. Tako možeš unapred rasporediti ceo
+semestar i više se ne vraćati.
 
-## 3. Kursevi i grupe
+> Kursevi i grupe se čitaju **uživo iz Moodle-a** — biraš iz liste, ništa se ne kuca.
+> Zato ime grupe više ne može da se razmimoiđe sa Moodle-om, što je ranije bio čest
+> uzrok da student ne vidi ništa.
 
-Lista dolazi **uživo iz Moodle-a**. Izabereš kurs → vidiš njegove grupe.
-Dugme `Otvori sve lekcije` je prečica kad praviš novu grupu — otvori sve, pa u Rasporedu
-zatvori ono što još nije na redu.
+> **Zatvaranje lekcije ne oduzima napredak.** Student koji je već počeo tu lekciju nastavlja
+> da ponavlja svoje reči. Zatvaranje samo sprečava da dobije **nove** reči iz nje.
 
-> Grupe se **biraju iz liste, ne kucaju**. Zato ime grupe više ne može da se razmimoiđe sa Moodle-om —
-> to je ranije bio čest uzrok da student ne vidi ništa.
+Na dnu je „Pregled svih grupa" — ko koliko lekcija ima otvoreno, za brzu proveru.
 
 **Novog studenta dodaješ u Moodle-u** (kurs → Participants → Groups). Kad sledeći put uđe u
 kartice, aplikacija sama pokupi njegovu grupu.
 
 ---
 
-## 4. Ko šta vidi
+## 3. Ko šta vidi
 
 Kad se student požali, ovde dobiješ odgovor za deset sekundi: izabereš ga sa liste i vidiš
 u kojim je grupama, koliko reči vidi, koliko ima za danas i napredak po lekcijama.
@@ -68,7 +65,7 @@ Gore stoje tri upozorenja koja vredi povremeno pogledati:
 
 ---
 
-## 5. Podešavanja
+## 4. Podešavanja
 
 | podešavanje | šta radi |
 |---|---|
@@ -85,8 +82,8 @@ Gore stoje tri upozorenja koja vredi povremeno pogledati:
 
 **Pre nego što prebaciš na „Po grupama":**
 
-1. U kartici **Ko šta vidi** proveri koliko studenata je bez grupe. Trenutno **196 studenata je
-   upisano u kurs ali nije ni u jednoj grupi** — njih rasporedi u Moodle-u.
+1. U kartici **Ko šta vidi** proveri koliko studenata je bez grupe — u septembru 2026 ih je bilo
+   preko 150. Njih rasporedi u Moodle-u pre prebacivanja.
 2. U **Rasporedu** otvori bar jednu lekciju svakoj grupi koja se koristi.
 3. Tek onda prebaci režim.
 
@@ -95,7 +92,7 @@ Ali student bez grupe neće dobijati **nove** reči dok ga ne rasporediš.
 
 ---
 
-## 6. Šta se promenilo za studente
+## 5. Šta se promenilo za studente
 
 - Na dugmadima sada piše **kada se reč vraća** (`Ponovo 10min · Dobro 2d · Lako 4d`), pa student
   vidi posledicu pre klika. „Dobro" je sada glavno dugme.

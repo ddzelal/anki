@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 interface Lesson { id: number; naziv: string; redosled: number; brojReci?: number }
 interface Word { id: number; lessonId: number; lesson: string; front: string; back: string; key: string; arhivirana: boolean }
 interface Group { courseId: string; courseName: string | null; groupId: string; groupName: string | null }
-interface Rule { id: number; courseId: string; groupId: string; lessonId: number; openFrom: string | null; otvorena: boolean }
+interface Rule { id: number; courseId: string; courseName: string | null; groupId: string; groupName: string | null; lessonId: number; lesson: string; openFrom: string | null; otvorena: boolean }
 interface MoodleCourse { id: number; fullname: string; shortname: string }
 interface MoodleGroup { id: number; name: string }
 interface StudentRow { id: number; sub: string; ime: string | null; brojGrupa: number; napredak: number; poslednjiPut: string | null }
@@ -27,12 +27,11 @@ interface Detalj {
   lekcije: { lesson: string; total: number; learned: number }[];
 }
 
-type Tab = 'reci' | 'raspored' | 'grupe' | 'ko-vidi' | 'podesavanja';
+type Tab = 'reci' | 'raspored' | 'ko-vidi' | 'podesavanja';
 
 const TABOVI: { key: Tab; label: string }[] = [
   { key: 'reci', label: 'Reči' },
   { key: 'raspored', label: 'Raspored' },
-  { key: 'grupe', label: 'Kursevi i grupe' },
   { key: 'ko-vidi', label: 'Ko šta vidi' },
   { key: 'podesavanja', label: 'Podešavanja' },
 ];
@@ -142,7 +141,6 @@ export default function AdminPage() {
 
         {tab === 'reci' && <TabReci javi={javi} pukloJe={pukloJe} />}
         {tab === 'raspored' && <TabRaspored javi={javi} pukloJe={pukloJe} />}
-        {tab === 'grupe' && <TabGrupe javi={javi} pukloJe={pukloJe} />}
         {tab === 'ko-vidi' && <TabKoVidi pukloJe={pukloJe} />}
         {tab === 'podesavanja' && <TabPodesavanja javi={javi} pukloJe={pukloJe} />}
       </div>
@@ -372,248 +370,327 @@ function RedReci({
 
 /* ────────────────────────────── RASPORED ────────────────────────────── */
 
+/**
+ * Jedna grupa — jedan ekran.
+ *
+ * Ranije je ovde stajala matrica 16 lekcija × 22 grupe. Posao je u stvari mnogo prostiji:
+ * "ova grupa je stigla do lekcije 5". Zato je glavni potez jedan izbor („Otvoreno do…"),
+ * a pojedinačni prekidači ostaju za izuzetke.
+ */
 function TabRaspored({ javi, pukloJe }: TabProps) {
+  const [kursevi, setKursevi] = useState<MoodleCourse[]>([]);
+  const [wsRadi, setWsRadi] = useState(true);
+  const [kurs, setKurs] = useState('');
+  const [ucitaneGrupe, setUcitaneGrupe] = useState<{ courseId: string; grupe: MoodleGroup[] }>({
+    courseId: '',
+    grupe: [],
+  });
+  const grupe = ucitaneGrupe.courseId === kurs ? ucitaneGrupe.grupe : [];
+  const [grupa, setGrupa] = useState('');
   const [lekcije, setLekcije] = useState<Lesson[]>([]);
-  const [grupe, setGrupe] = useState<Group[]>([]);
   const [pravila, setPravila] = useState<Rule[]>([]);
   const [ucitava, setUcitava] = useState(true);
+  const [radi, setRadi] = useState(false);
+  const [pregled, setPregled] = useState(false);
 
-  const ucitaj = useCallback(async () => {
-    setUcitava(true);
-    try {
-      const d = await api<{ lekcije: Lesson[]; grupe: Group[]; pravila: Rule[] }>('/api/admin/access');
-      setLekcije(d.lekcije); setGrupe(d.grupe); setPravila(d.pravila);
-    } finally { setUcitava(false); }
+  const ucitajPravila = useCallback(async () => {
+    const d = await api<{ lekcije: Lesson[]; pravila: Rule[] }>('/api/admin/access');
+    setLekcije(d.lekcije);
+    setPravila(d.pravila);
   }, []);
 
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- dohvat na mount
-  useEffect(() => { ucitaj().catch(pukloJe); }, [ucitaj, pukloJe]);
-
-  const pravilo = (g: Group, l: Lesson) =>
-    pravila.find((p) => p.courseId === g.courseId && p.groupId === g.groupId && p.lessonId === l.id);
-
-  async function prebaci(g: Group, l: Lesson) {
-    const p = pravilo(g, l);
-    try {
-      if (p) {
-        await api(
-          `/api/admin/access?courseId=${encodeURIComponent(g.courseId)}&groupId=${encodeURIComponent(g.groupId)}&lessonId=${l.id}`,
-          { method: 'DELETE' },
-        );
-      } else {
-        await api('/api/admin/access', {
-          method: 'POST',
-          body: JSON.stringify({
-            courseId: g.courseId, courseName: g.courseName,
-            groupId: g.groupId, groupName: g.groupName, lessonId: l.id, openFrom: null,
-          }),
-        });
+  useEffect(() => {
+    (async () => {
+      try {
+        const d = await api<{ kursevi: MoodleCourse[]; wsRadi: boolean }>('/api/admin/moodle');
+        setKursevi(d.kursevi);
+        setWsRadi(d.wsRadi);
+        await ucitajPravila();
+      } catch (e) {
+        pukloJe(e);
+      } finally {
+        setUcitava(false);
       }
-      await ucitaj();
-    } catch (e) { pukloJe(e); }
+    })();
+  }, [ucitajPravila, pukloJe]);
+
+  useEffect(() => {
+    if (!kurs) return;
+    api<{ grupe: MoodleGroup[] }>(`/api/admin/moodle?courseId=${kurs}`)
+      .then((d) => setUcitaneGrupe({ courseId: kurs, grupe: d.grupe }))
+      .catch(pukloJe);
+  }, [kurs, pukloJe]);
+
+  const imeKursa = kursevi.find((k) => String(k.id) === kurs)?.fullname ?? null;
+  const imeGrupe = grupe.find((g) => String(g.id) === grupa)?.name ?? null;
+
+  const mojaPravila = pravila.filter((p) => p.courseId === kurs && p.groupId === grupa);
+  const pravilo = (l: Lesson) => mojaPravila.find((p) => p.lessonId === l.id);
+  const otvorenih = mojaPravila.length;
+
+  /** Do koje lekcije je otvoreno u nizu (0 = nijedna, N = prvih N zaredom). */
+  const doLekcije = (() => {
+    let n = 0;
+    for (const l of lekcije) {
+      if (pravilo(l)) n++;
+      else break;
+    }
+    return n;
+  })();
+  const imaRupa = otvorenih > 0 && otvorenih !== doLekcije;
+
+  async function postavi(lessonIds: number[]) {
+    if (!kurs || !grupa) return;
+    setRadi(true);
+    try {
+      await api('/api/admin/access/bulk', {
+        method: 'POST',
+        body: JSON.stringify({
+          courseId: kurs,
+          courseName: imeKursa,
+          groupId: grupa,
+          groupName: imeGrupe,
+          lessonIds,
+        }),
+      });
+      await ucitajPravila();
+      javi(
+        lessonIds.length === 0
+          ? `Sve zatvoreno za „${imeGrupe}".`
+          : `Otvoreno ${lessonIds.length} ${lessonIds.length === 1 ? 'lekcija' : 'lekcija'} za „${imeGrupe}".`,
+      );
+    } catch (e) {
+      pukloJe(e);
+    } finally {
+      setRadi(false);
+    }
   }
 
-  async function postaviDatum(g: Group, l: Lesson, datum: string) {
+  async function prebaci(l: Lesson) {
+    const trenutne = lekcije.filter((x) => pravilo(x)).map((x) => x.id);
+    const nove = pravilo(l) ? trenutne.filter((id) => id !== l.id) : [...trenutne, l.id];
+    await postavi(nove);
+  }
+
+  async function postaviDatum(l: Lesson, datum: string) {
+    setRadi(true);
     try {
       await api('/api/admin/access', {
         method: 'POST',
         body: JSON.stringify({
-          courseId: g.courseId, courseName: g.courseName,
-          groupId: g.groupId, groupName: g.groupName, lessonId: l.id,
+          courseId: kurs,
+          courseName: imeKursa,
+          groupId: grupa,
+          groupName: imeGrupe,
+          lessonId: l.id,
           openFrom: datum || null,
         }),
       });
-      await ucitaj();
-      javi(datum ? `Otvara se ${datum}.` : 'Otvoreno odmah.');
-    } catch (e) { pukloJe(e); }
+      await ucitajPravila();
+      javi(datum ? `${l.naziv} se otvara ${datum}.` : `${l.naziv} otvorena odmah.`);
+    } catch (e) {
+      pukloJe(e);
+    } finally {
+      setRadi(false);
+    }
   }
 
-  if (ucitava) return <Kartica naslov="Raspored"><p className="text-sm text-ulum-ink/50">Učitavanje…</p></Kartica>;
-
-  if (grupe.length === 0) {
+  if (ucitava) {
     return (
-      <Kartica naslov="Raspored" opis="Još nema nijedne poznate grupe.">
-        <p className="text-sm text-ulum-ink/70">
-          Grupe se pojave ovde čim se student iz te grupe prvi put prijavi kroz Moodle,
-          ili kad ih dodaš iz kartice <span className="font-medium">&bdquo;Kursevi i grupe&ldquo;</span>.
-        </p>
+      <Kartica naslov="Raspored">
+        <p className="text-sm text-ulum-ink/50">Učitavanje…</p>
       </Kartica>
     );
   }
 
   return (
-    <Kartica
-      naslov="Raspored otvaranja"
-      opis="Red = lekcija, kolona = grupa. Klik otvara ili zatvara lekciju; datum znači da se otvara sama tog dana. Zatvaranje ne oduzima napredak studentima koji su već počeli."
-    >
-      <div className="overflow-x-auto">
-        <table className="text-sm border-separate border-spacing-0">
-          <thead>
-            <tr>
-              <th className="sticky left-0 bg-white text-left font-medium text-ulum-ink/60 text-xs px-2 py-2 min-w-[110px]">
-                Lekcija
-              </th>
-              {grupe.map((g) => (
-                <th key={grupaKljuc(g)} className="px-2 py-2 min-w-[130px] align-bottom">
-                  <div className="text-xs font-semibold text-ulum-blue leading-tight">
-                    {g.groupName ?? `Grupa ${g.groupId}`}
-                  </div>
-                  <div className="text-[10px] text-ulum-ink/40 font-normal">
-                    {g.courseName ?? `kurs ${g.courseId}`}
-                  </div>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {lekcije.map((l) => (
-              <tr key={l.id}>
-                <td className="sticky left-0 bg-white text-xs text-ulum-ink/70 px-2 py-1.5 whitespace-nowrap border-t border-ulum-cream">
-                  {l.naziv}
-                  <span className="text-ulum-ink/30 ml-1">({l.brojReci ?? 0})</span>
-                </td>
-                {grupe.map((g) => {
-                  const p = pravilo(g, l);
-                  return (
-                    <td key={grupaKljuc(g)} className="px-1.5 py-1.5 border-t border-ulum-cream">
-                      <div className="flex items-center gap-1">
-                        <button
-                          onClick={() => prebaci(g, l)}
-                          title={p ? 'Klik zatvara' : 'Klik otvara'}
-                          className={`w-6 h-6 shrink-0 rounded-md text-xs font-bold transition ${
-                            !p
-                              ? 'bg-ulum-cream text-ulum-ink/30 hover:bg-ulum-cream/70'
-                              : p.otvorena
-                                ? 'bg-ulum-green text-white'
-                                : 'bg-ulum-yellow text-ulum-ink'
-                          }`}
-                        >
-                          {p ? (p.otvorena ? '✓' : '⏱') : ''}
-                        </button>
-                        {p && (
-                          <input
-                            type="date"
-                            value={p.openFrom ?? ''}
-                            onChange={(e) => postaviDatum(g, l, e.target.value)}
-                            className="w-[105px] text-[11px] px-1 py-1 rounded-md bg-ulum-paper ring-1 ring-ulum-cream focus:outline-none focus:ring-ulum-blue/40"
-                          />
-                        )}
-                      </div>
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <p className="mt-4 text-xs text-ulum-ink/50">
-        <span className="inline-block w-3 h-3 rounded bg-ulum-green align-middle mr-1" /> otvoreno ·
-        <span className="inline-block w-3 h-3 rounded bg-ulum-yellow align-middle mx-1" /> čeka datum ·
-        <span className="inline-block w-3 h-3 rounded bg-ulum-cream align-middle mx-1" /> zatvoreno
-      </p>
-    </Kartica>
-  );
-}
-
-/* ─────────────────────────── KURSEVI I GRUPE ─────────────────────────── */
-
-function TabGrupe({ javi, pukloJe }: TabProps) {
-  const [kursevi, setKursevi] = useState<MoodleCourse[]>([]);
-  const [wsRadi, setWsRadi] = useState(true);
-  const [izabran, setIzabran] = useState<string>('');
-  // grupe se pamte ZAJEDNO sa kursom kome pripadaju — pri promeni kursa lista
-  // se sama poništava, bez sinhronog setState u efektu
-  const [ucitaneGrupe, setUcitaneGrupe] = useState<{ courseId: string; grupe: MoodleGroup[] }>({
-    courseId: '',
-    grupe: [],
-  });
-  const grupe = ucitaneGrupe.courseId === izabran ? ucitaneGrupe.grupe : [];
-  const [lekcije, setLekcije] = useState<Lesson[]>([]);
-  const [ucitava, setUcitava] = useState(true);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const [d, l] = await Promise.all([
-          api<{ kursevi: MoodleCourse[]; wsRadi: boolean }>('/api/admin/moodle'),
-          api<{ lekcije: Lesson[] }>('/api/admin/lessons'),
-        ]);
-        setKursevi(d.kursevi); setWsRadi(d.wsRadi); setLekcije(l.lekcije);
-      } catch (e) { pukloJe(e); } finally { setUcitava(false); }
-    })();
-  }, [pukloJe]);
-
-  useEffect(() => {
-    if (!izabran) return;
-    api<{ grupe: MoodleGroup[] }>(`/api/admin/moodle?courseId=${izabran}`)
-      .then((d) => setUcitaneGrupe({ courseId: izabran, grupe: d.grupe }))
-      .catch(pukloJe);
-  }, [izabran, pukloJe]);
-
-  async function otvoriSve(g: MoodleGroup) {
-    const kurs = kursevi.find((k) => String(k.id) === izabran);
-    try {
-      for (const l of lekcije) {
-        await api('/api/admin/access', {
-          method: 'POST',
-          body: JSON.stringify({
-            courseId: izabran, courseName: kurs?.fullname ?? null,
-            groupId: String(g.id), groupName: g.name, lessonId: l.id, openFrom: null,
-          }),
-        });
-      }
-      javi(`Sve lekcije otvorene grupi „${g.name}". Fino podesi u kartici Raspored.`);
-    } catch (e) { pukloJe(e); }
-  }
-
-  if (ucitava) return <Kartica naslov="Kursevi i grupe"><p className="text-sm text-ulum-ink/50">Učitavanje…</p></Kartica>;
-
-  return (
     <>
       {!wsRadi && (
-        <Kartica naslov="Moodle Web Services nije dostupan">
+        <Kartica naslov="Moodle nije dostupan">
           <p className="text-sm text-ulum-ink/70 leading-relaxed">
-            Lista kurseva je prazna. U Moodle-u pod <span className="font-medium">Site administration →
-            Server → Web services → External services</span> dodaj funkcije{' '}
-            <code className="text-xs bg-ulum-paper px-1 rounded">core_course_get_courses_by_field</code> i{' '}
-            <code className="text-xs bg-ulum-paper px-1 rounded">core_group_get_course_groups</code> u servis
-            čiji token koristi aplikacija.
+            Lista kurseva je prazna. U Moodle-u pod <span className="font-medium">Site administration
+            → Server → Web services → External services</span> proveri da su odobrene funkcije{' '}
+            <code className="text-xs bg-ulum-paper px-1 rounded">core_course_get_courses_by_field</code>{' '}
+            i <code className="text-xs bg-ulum-paper px-1 rounded">core_group_get_course_groups</code>.
           </p>
         </Kartica>
       )}
 
       <Kartica
-        naslov="Kursevi i grupe iz Moodle-a"
-        opis="Grupe se biraju iz liste, ne kucaju — zato ime grupe više ne može da se razmimoiđe sa Moodle-om."
+        naslov="1. Izaberi grupu"
+        opis="Kursevi i grupe se čitaju uživo iz Moodle-a — biraš iz liste, ništa se ne kuca."
       >
-        <select className={inputCls} value={izabran} onChange={(e) => setIzabran(e.target.value)}>
-          <option value="">— izaberi kurs —</option>
-          {kursevi.map((k) => (
-            <option key={k.id} value={k.id}>{k.fullname} (id {k.id})</option>
-          ))}
-        </select>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-ulum-ink/70 mb-1">Kurs</label>
+            <select
+              className={inputCls}
+              value={kurs}
+              onChange={(e) => {
+                setKurs(e.target.value);
+                setGrupa('');
+              }}
+            >
+              <option value="">— izaberi kurs —</option>
+              {kursevi.map((k) => (
+                <option key={k.id} value={k.id}>
+                  {k.fullname}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-ulum-ink/70 mb-1">Grupa</label>
+            <select
+              className={inputCls}
+              value={grupa}
+              onChange={(e) => setGrupa(e.target.value)}
+              disabled={!kurs || grupe.length === 0}
+            >
+              <option value="">
+                {!kurs ? '— prvo izaberi kurs —' : grupe.length === 0 ? '— kurs nema grupa —' : '— izaberi grupu —'}
+              </option>
+              {grupe.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </Kartica>
 
-        {izabran && (
-          <ul className="mt-4 space-y-2">
-            {grupe.length === 0 && <li className="text-sm text-ulum-ink/50">Ovaj kurs nema grupa.</li>}
-            {grupe.map((g) => (
-              <li key={g.id} className="flex items-center justify-between gap-3 rounded-xl bg-ulum-paper px-3 py-2.5">
-                <div>
-                  <div className="text-sm font-medium text-ulum-ink">{g.name}</div>
-                  <div className="text-[11px] text-ulum-ink/40">id {g.id}</div>
-                </div>
-                <Dugme vrsta="tiho" onClick={() => otvoriSve(g)}>Otvori sve lekcije</Dugme>
-              </li>
-            ))}
+      {grupa && (
+        <Kartica
+          naslov={`2. Šta uči „${imeGrupe}"`}
+          opis="Najčešći potez je jedan: dokle je grupa stigla. Pojedinačni prekidači ispod su za izuzetke."
+        >
+          <div className="flex flex-wrap items-center gap-2 mb-5 p-3 rounded-xl bg-ulum-cream/50">
+            <span className="text-sm font-medium text-ulum-ink">Otvoreno do:</span>
+            <select
+              className="px-3 py-2 rounded-lg bg-white ring-1 ring-ulum-cream focus:ring-ulum-blue/40 focus:outline-none text-sm font-medium"
+              value={imaRupa ? '' : String(doLekcije)}
+              disabled={radi}
+              onChange={(e) => {
+                const n = Number(e.target.value);
+                postavi(lekcije.slice(0, n).map((l) => l.id));
+              }}
+            >
+              {imaRupa && <option value="">— ručno izabrano —</option>}
+              <option value="0">ništa nije otvoreno</option>
+              {lekcije.map((l, i) => (
+                <option key={l.id} value={i + 1}>
+                  {l.naziv}
+                </option>
+              ))}
+            </select>
+            <span className="text-xs text-ulum-ink/60">
+              trenutno otvoreno: <b>{otvorenih}</b> od {lekcije.length}
+            </span>
+          </div>
+
+          <ul className="space-y-1.5">
+            {lekcije.map((l) => {
+              const p = pravilo(l);
+              return (
+                <li
+                  key={l.id}
+                  className={`flex flex-wrap items-center gap-3 px-3 py-2.5 rounded-xl transition ${
+                    p ? 'bg-ulum-green/10' : 'bg-ulum-paper'
+                  }`}
+                >
+                  <button
+                    onClick={() => prebaci(l)}
+                    disabled={radi}
+                    aria-label={p ? `Zatvori ${l.naziv}` : `Otvori ${l.naziv}`}
+                    className={`relative w-11 h-6 shrink-0 rounded-full transition disabled:opacity-50 ${
+                      p ? 'bg-ulum-green' : 'bg-ulum-ink/15'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-all ${
+                        p ? 'left-[22px]' : 'left-0.5'
+                      }`}
+                    />
+                  </button>
+
+                  <span className="flex-1 min-w-[120px] text-sm font-medium text-ulum-ink">
+                    {l.naziv}
+                    <span className="ml-2 text-xs font-normal text-ulum-ink/40">
+                      {l.brojReci ?? 0} reči
+                    </span>
+                  </span>
+
+                  {p && (
+                    <span className="flex items-center gap-2">
+                      {p.otvorena ? (
+                        <span className="text-xs font-medium text-ulum-green-dark">otvoreno</span>
+                      ) : (
+                        <span className="text-xs font-medium text-ulum-ink/60">
+                          čeka {p.openFrom}
+                        </span>
+                      )}
+                      <input
+                        type="date"
+                        value={p.openFrom ?? ''}
+                        disabled={radi}
+                        onChange={(e) => postaviDatum(l, e.target.value)}
+                        title="Zakaži otvaranje za kasnije (prazno = odmah)"
+                        className="w-[128px] text-[11px] px-2 py-1 rounded-md bg-white ring-1 ring-ulum-cream focus:outline-none focus:ring-ulum-blue/40"
+                      />
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+
+          <p className="mt-4 text-xs text-ulum-ink/50 leading-relaxed">
+            Zatvaranje lekcije <b>ne oduzima napredak</b> — ko je već počeo, nastavlja da ponavlja
+            svoje reči. Zatvaranje samo sprečava da dobija nove.
+          </p>
+        </Kartica>
+      )}
+
+      <Kartica naslov="Pregled svih grupa">
+        <button
+          onClick={() => setPregled((v) => !v)}
+          className="text-xs font-medium text-ulum-blue/80 hover:text-ulum-blue"
+        >
+          {pregled ? '▾ Sakrij' : '▸ Prikaži ko šta ima otvoreno'}
+        </button>
+        {pregled && (
+          <ul className="mt-3 space-y-1.5">
+            {[...new Map(pravila.map((p) => [`${p.courseId}::${p.groupId}`, p])).values()].map((p) => {
+              const n = pravila.filter(
+                (x) => x.courseId === p.courseId && x.groupId === p.groupId,
+              ).length;
+              return (
+                <li
+                  key={`${p.courseId}::${p.groupId}`}
+                  className="flex items-center justify-between gap-3 text-sm px-3 py-2 rounded-lg bg-ulum-paper"
+                >
+                  <span>
+                    <b className="text-ulum-ink">{p.groupName ?? p.groupId}</b>
+                    <span className="text-xs text-ulum-ink/40 ml-2">
+                      {p.courseName ?? `kurs ${p.courseId}`}
+                    </span>
+                  </span>
+                  <span className="text-xs text-ulum-ink/60 shrink-0">
+                    {n} {n === 1 ? 'lekcija' : 'lekcija'} otvoreno
+                  </span>
+                </li>
+              );
+            })}
+            {pravila.length === 0 && (
+              <li className="text-sm text-ulum-ink/50">Nijedna grupa još nema otvorenu lekciju.</li>
+            )}
           </ul>
         )}
       </Kartica>
     </>
   );
 }
-
 /* ────────────────────────────── KO ŠTA VIDI ────────────────────────────── */
 
 function TabKoVidi({ pukloJe }: { pukloJe: (e: unknown) => void }) {

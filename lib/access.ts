@@ -244,6 +244,47 @@ export async function setAccess(input: {
   );
 }
 
+/**
+ * Postavi TAČNO ove lekcije kao otvorene za grupu — sve ostalo se zatvara.
+ * Jedan poziv umesto šesnaest, pa admin panel može da radi "otvoreno do lekcije N"
+ * jednim potezom. Datumi već postavljenih lekcija se čuvaju.
+ */
+export async function setGroupLessons(input: {
+  courseId: string;
+  courseName?: string | null;
+  groupId: string;
+  groupName?: string | null;
+  lessonIds: number[];
+}): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('begin');
+    await client.query(
+      `delete from public.anki_access
+       where course_id = $1 and group_id = $2
+         and not (lesson_id = any($3::bigint[]))`,
+      [input.courseId, input.groupId, input.lessonIds],
+    );
+    for (const lessonId of input.lessonIds) {
+      await client.query(
+        `insert into public.anki_access
+           (course_id, course_name, group_id, group_name, lesson_id, open_from)
+         values ($1, $2, $3, $4, $5, null)
+         on conflict (course_id, group_id, lesson_id)
+         do update set course_name = coalesce(excluded.course_name, public.anki_access.course_name),
+                       group_name = coalesce(excluded.group_name, public.anki_access.group_name)`,
+        [input.courseId, input.courseName ?? null, input.groupId, input.groupName ?? null, lessonId],
+      );
+    }
+    await client.query('commit');
+  } catch (e) {
+    await client.query('rollback');
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
 /** Zatvori lekciju za grupu. Napredak studenata ostaje vidljiv (pravilo "∪ već započeto"). */
 export async function removeAccess(
   courseId: string,

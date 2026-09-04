@@ -118,8 +118,11 @@ obarao niz na nulu, što je pogodilo 145 od 148 studenata i bilo glavni razlog p
   `isAdmin` iz cookie-ja se ne veruje — `resolveUser` ga uvek preračuna iz liste.
 - `/admin` je zaštićen serverski (`app/admin/layout.tsx` → redirect), a svaka `/api/admin/*` ruta
   dodatno proverava `isAdmin` kroz `withAdmin` (`lib/api.ts`).
-- Panel ima pet kartica: Reči · Raspored (matrica lekcija × grupa sa datumima) · Kursevi i grupe
-  (uživo iz Moodle-a) · Ko šta vidi (simulator + upozorenja) · Podešavanja.
+- Panel ima četiri kartice: Reči · Raspored · Ko šta vidi (simulator + upozorenja) · Podešavanja.
+  Raspored radi **jedna grupa = jedan ekran**: kurs i grupa se biraju iz živih Moodle lista, a
+  glavni potez je „Otvoreno do: Lekcija N" (`/api/admin/access/bulk` postavlja tačno taj skup
+  jednim pozivom). Matrica 16×22 je namerno uklonjena — bila je prekomplikovana za posao koji
+  se svodi na „dokle je grupa stigla".
 - **Bez sesije nema pristupa u produkciji.** `resolveUser` vraća `null`, rute vraćaju 401,
   a korisnik ide na `/nije-prijavljen`. Dev fallback (`dev-local`) radi samo van produkcije.
 
