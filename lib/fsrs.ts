@@ -4,11 +4,24 @@ import {
   createEmptyCard,
   Rating,
   State,
+  type FSRS,
   type Grade,
   type Card as FsrsCard,
 } from 'ts-fsrs';
 
-const scheduler = fsrs(generatorParameters());
+/**
+ * FSRS raspoređivač.
+ *
+ * Parametri se čitaju iz `anki_settings`, NE iz ts-fsrs default-a. Default-i su bili
+ * uzrok najveće produkcijske greške: `maximum_interval` = 36500 dana (100 godina) i
+ * `enable_fuzz` = false. Sa njima "Lako" na novoj kartici daje 8 dana, pa 66, pa 397 —
+ * reč nestane studentu na više od godinu dana i deck mu se isprazni.
+ */
+
+export interface SchedulerOptions {
+  requestRetention: number;
+  maximumInterval: number;
+}
 
 /** Red iz anki_reviews -> ts-fsrs Card. */
 export type ReviewState = {
@@ -17,12 +30,32 @@ export type ReviewState = {
   difficulty: number;
   elapsed_days: number;
   scheduled_days: number;
-  learning_steps: number; // trenutna pozicija u koracima učenja (MORA se čuvati da kartica diplomira)
+  learning_steps: number; // pozicija u koracima učenja (MORA se čuvati da kartica diplomira)
   reps: number;
   lapses: number;
   state: number;
   last_review: Date | null;
 };
+
+const schedulers = new Map<string, FSRS>();
+
+/** Raspoređivač za date parametre (memoizovan — pravljenje nije besplatno). */
+export function getScheduler(opts: SchedulerOptions): FSRS {
+  const key = `${opts.requestRetention}|${opts.maximumInterval}`;
+  let s = schedulers.get(key);
+  if (!s) {
+    s = fsrs(
+      generatorParameters({
+        request_retention: opts.requestRetention,
+        maximum_interval: opts.maximumInterval,
+        // fuzz razbacuje kartice oko tačnog datuma da ne padnu sve istog dana
+        enable_fuzz: true,
+      }),
+    );
+    schedulers.set(key, s);
+  }
+  return s;
+}
 
 export function reviewToFsrsCard(r: ReviewState | null, now: Date): FsrsCard {
   if (!r) return createEmptyCard(now);
@@ -48,14 +81,45 @@ export const RATING: Record<'again' | 'hard' | 'good' | 'easy', Grade> = {
   easy: Rating.Easy,
 };
 
-/** Izracunaj sledece stanje kartice za datu ocenu. */
+/** Koliko minuta od `now` do sledećeg termina, za svaku od četiri ocene. */
+export interface IntervalPreview {
+  again: number;
+  hard: number;
+  good: number;
+  easy: number;
+}
+
+/**
+ * Pregled sva četiri ishoda BEZ menjanja stanja kartice — ide na dugmiće u /study
+ * da student vidi posledicu pre klika. Ovo je najjači pojedinačni popravak protiv
+ * navike da se stalno pritiska "Lako".
+ */
+export function previewIntervals(
+  current: ReviewState | null,
+  opts: SchedulerOptions,
+  now = new Date(),
+): IntervalPreview {
+  const card = reviewToFsrsCard(current, now);
+  const preview = getScheduler(opts).repeat(card, now);
+  const minutes = (grade: Grade) =>
+    Math.max(0, Math.round((preview[grade].card.due.getTime() - now.getTime()) / 60000));
+  return {
+    again: minutes(Rating.Again),
+    hard: minutes(Rating.Hard),
+    good: minutes(Rating.Good),
+    easy: minutes(Rating.Easy),
+  };
+}
+
+/** Izračunaj sledeće stanje kartice za datu ocenu. */
 export function schedule(
   current: ReviewState | null,
   rating: Grade,
+  opts: SchedulerOptions,
   now = new Date(),
 ): ReviewState {
   const card = reviewToFsrsCard(current, now);
-  const next = scheduler.next(card, now, rating).card;
+  const next = getScheduler(opts).next(card, now, rating).card;
   return {
     due: next.due,
     stability: next.stability,

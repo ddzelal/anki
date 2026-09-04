@@ -1,24 +1,48 @@
 import { pool } from './db';
 import { verifySession } from './session';
+import { isAdminSub } from './admin';
 
 export interface ResolvedUser {
   userId: number;
+  sub: string;
   name: string | null;
-  groups: string[]; // ID-evi Moodle grupa studenta
-  groupsRaw?: string; // original custom param (dijagnostika)
-  customDebug?: string; // ceo custom claim (dijagnostika)
+  courseId: string | null;
   isDev: boolean;
   isAdmin: boolean;
 }
 
+const DEV_SUB = 'dev-local';
+
+/** Upiši/nađi korisnika po Moodle `sub` i vrati njegov interni id. */
+export async function ensureUser(sub: string, name: string | null): Promise<number> {
+  const { rows } = await pool.query(
+    `insert into public.anki_users (moodle_sub, display_name)
+     values ($1, $2)
+     on conflict (moodle_sub)
+     do update set display_name = coalesce(excluded.display_name, public.anki_users.display_name)
+     returning id`,
+    [sub, name],
+  );
+  return rows[0].id as number;
+}
+
 /**
  * Identitet iz session kolačića (postavljen pri LTI launch-u).
- * Nema kolačića / nevažeći -> DEV korisnik (lokalni test, vidi sve).
+ *
+ * Bez važećeg kolačića vraća `null` u produkciji — pozivalac tada vraća 401, a UI
+ * kaže "nisi prijavljen, uđi kroz Moodle". Ranije je fallback bio zajednički nalog
+ * `dev-local`, pa je svako ko otvori URL direktno upadao u tuđi napredak.
+ *
+ * U razvoju (`NODE_ENV !== 'production'`) fallback ostaje, radi lokalnog rada.
  */
-export async function resolveUser(sessionToken: string | undefined | null): Promise<ResolvedUser> {
+export async function resolveUser(
+  sessionToken: string | undefined | null,
+): Promise<ResolvedUser | null> {
   const session = verifySession(sessionToken);
 
-  const sub = session?.sub ?? 'dev-local';
+  if (!session && process.env.NODE_ENV === 'production') return null;
+
+  const sub = session?.sub ?? DEV_SUB;
   const name = session?.name ?? (session ? null : 'Dev (lokalno)');
 
   const { rows } = await pool.query(
@@ -32,13 +56,28 @@ export async function resolveUser(sessionToken: string | undefined | null): Prom
 
   return {
     userId: rows[0].id as number,
+    sub,
     name: (rows[0].display_name as string | null) ?? name,
-    groups: session?.groups ?? [],
-    groupsRaw: session?.groupsRaw,
-    customDebug: session?.customDebug,
+    courseId: session?.courseId ?? null,
     isDev: !session,
-    // pravi session -> njegov isAdmin; bez sesije -> admin SAMO u dev-u (lokalni test),
-    // nikad u produkciji (inače bi neprijavljeni posetilac mogao da pokrene sync).
-    isAdmin: session ? session.isAdmin : process.env.NODE_ENV !== 'production',
+    // Admin je isključivo lista iz ADMIN_MOODLE_IDS. Lokalni dev korisnik je admin
+    // samo van produkcije, da se panel može otvoriti bez Moodle-a.
+    isAdmin: session ? isAdminSub(session.sub) : process.env.NODE_ENV !== 'production',
   };
+}
+
+/** Kao `resolveUser`, ali baca 401-friendly grešku umesto null. */
+export class NotAuthenticated extends Error {
+  constructor() {
+    super('Nisi prijavljen');
+    this.name = 'NotAuthenticated';
+  }
+}
+
+export async function requireUser(
+  sessionToken: string | undefined | null,
+): Promise<ResolvedUser> {
+  const user = await resolveUser(sessionToken);
+  if (!user) throw new NotAuthenticated();
+  return user;
 }

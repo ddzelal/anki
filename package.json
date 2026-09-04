@@ -7,7 +7,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "checkboxes": "tsx --env-file=.env.local scripts/setup-group-checkboxes.ts"
+    "typecheck": "tsc --noEmit",
+    "migrate": "tsx --env-file=.env.local scripts/migrate-to-db.ts",
+    "recap": "tsx --env-file=.env.local scripts/recap-intervals.ts",
+    "verify": "tsx --env-file=.env.local scripts/verify-visibility.ts",
+    "sync-groups": "tsx --env-file=.env.local scripts/sync-groups.ts"
   },
   "dependencies": {
     "googleapis": "^173.0.0",

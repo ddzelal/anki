@@ -1,62 +1,162 @@
 # CLAUDE.md
 
-Project conventions for the Anki project. Read this before working with Google Sheets or Supabase.
+Konvencije projekta Anki (Ulum — arapske kartice). Pročitaj ovo pre rada sa bazom, Moodle-om ili FSRS-om.
 
-## Design system (match ulum.rs)
+## Arhitektura (PROČITAJ PRVO — promenjeno 2026-09-03)
 
-UI follows the Ulum Academy look: **light theme**, **Roboto** font, rounded cards, soft shadows, generous spacing. Palette is defined as Tailwind 4 `@theme` colors in `app/globals.css` — use these utilities, don't hardcode hex:
+**Aplikacija je izvor istine. Google Sheet više ne učestvuje u radu.**
 
-- `ulum-blue` `#284b70` (primary / headings / front of card) · `ulum-blue-dark` for hover
-- `ulum-green` `#77a290` (success / answers / progress bar) · `ulum-green-dark` for hover
-- `ulum-pink` `#cc3366` (accent / "Again" / errors)
-- `ulum-yellow` `#fdd05a` (accent / "Hard", use dark text on it)
-- `ulum-cream` `#f4efe6`, `ulum-paper` `#faf7f2` (backgrounds), `ulum-ink` `#33373d` (text)
+```
+Moodle (learn.ulum.rs)          Next.js 16 (Vercel)           Supabase Postgres
+  LTI 1.3 launch      ──────▶   anki_session cookie     ──▶   anki_lessons / anki_words
+  core_group_*  ◀─────WS────    (sub, courseId, isAdmin)      anki_access / anki_user_groups
+  admin (Dzenis) ─────────────▶ /admin panel                  anki_reviews / anki_review_log
+```
 
-Pages: `/` landing, `/study` (flashcards + name + progress card with stats: Ukupno/Naučeno/Za danas/Nove), `/admin` (cache-refresh + group diagnostics — **no sync**, cards are read live from the Sheet). The logged-in user's name + avatar initial show in the `/study` header.
+Reči, lekcije, raspored otvaranja i podešavanja žive u bazi i uređuju se kroz `/admin`.
+`lib/sheets.ts` je ostao **samo kao ulaz za uvoz** (`scripts/migrate-to-db.ts`) — aplikacija ga
+ne poziva u runtime-u. Ako vidiš `import ... from '@/lib/sheets'` u `app/` ili u drugoj `lib/`
+datoteci, to je greška.
 
-## Architecture (READ FIRST — changed 2026-07-13)
+Prethodne arhitekture (za kontekst pri čitanju starih commit-ova): (1) sync iz Sheet-a u
+`anki_cards`; (2) živo čitanje Sheet-a sa kvačicom po reči po grupi. Obe su napuštene.
 
-**The Google Sheet is the single live source for cards; the DB stores only per-user progress.** There is **no sync step and no cards table** anymore. On each `/study` load, `/api/cards/due` reads `CardsV2` + `Settings` live from the Sheet (cached ~5 min in memory per serverless instance; `?fresh=1` bypasses), filters visible cards by the student's Moodle groups **in JS**, and joins against the user's progress rows. A card is identified by a **stable `card_key = base64url(sha256(front + back))[:22]`** (`lib/cardkey.ts`), so progress survives without any card table. Editing a card's `front`/`back` in the Sheet gives it a new key (its old progress is orphaned — rare, acceptable for a vocab deck). This replaced the old "pull from Sheet → sync into `anki_cards`/`anki_card_groups`" design, which was the source of the group-filtering bugs.
+### Vidljivost — jedno pravilo koje sve drži
 
-## Google Sheets
+`lib/access.ts` → `visibleWords(userId, { isAdmin, mode })`:
 
-- **Spreadsheet:** `AnkiCard` — ID `1fXEufaOEC7qb9X1iWaBh2zU9h2au9FQepkL0njuQHXk`
-- **Active sheet (use this one for all work):** `CardsV2` — `sheetId: 1761201601`
-  - Do **not** use the old `Cards` sheet (sheetId 0) — it is legacy. All reads/writes go to `CardsV2`.
-  - Columns: `front` | `back` | `lesson` | **then one column per group**. (An old `isActive` column may still exist; it is **ignored** — columns are matched by header NAME, not position, so `isActive` present-or-deleted both work. Reserved header names: `front`/`back`/`lesson`/`isActive`; every other non-empty header = a group column.)
-    - `lesson` = content label ("Lekcija 1"); empty cell inherits the previous row's lesson.
-    - **Each group column header (row 1) is a Moodle group.** With the WS mechanism (see Moodle section) the header can be the **group NAME** (e.g. `arapski_jezik_decembar_2025`) or `Name (ID)` — both match. A checkbox/`TRUE` = that word is visible to that group.
-    - **ACCESS = Model B ("see only what's checked for your group"):** a word is visible to a student **only if it is checked for a group the student is in**. A word with **no group checked → NOBODY sees it**. (This replaced the old Model A "no tag = visible to all"; changed per the teacher's choice.) Reader `fetchCardsFromSheet` collects TRUE columns into `groups[]`; truthy = `true/1/x/✓/da/yes`. Current group columns: `arapski_jezik_decembar_2025`, `Šapat Kur'ana`.
-- **`Settings` tab** = app config as `key | value` rows. Currently: `new_per_day` (daily NEW-card limit per student; default 10). Read **live** from the Sheet with the deck (`lib/settings.ts` → `newPerDay(settings)`); there is no `anki_settings` table anymore.
-- Cards + groups + settings are read live via the service account (`GOOGLE_SHEETS_*` env). No `pnpm sync`. Access from tooling via the `gsheets` MCP server (local scope).
+```
+vidljivo = (lekcije otvorene nekoj mojoj grupi, čiji je datum otvaranja stigao)
+           ∪ (sve na čemu već imam napredak)
+```
 
-## Supabase
+Onaj `∪` je **zaštita i ne sme se ukloniti**. Bez njega svaka izmena pristupa (grupa, datum,
+režim) studentu izgleda kao da mu se napredak resetovao — to je bio prijavljeni produkcijski bag.
+`scripts/verify-visibility.ts` to dokazuje za sve studente i mora proći pre svakog deploya koji
+dira pristup.
 
-- **Project:** `apwwevsyealtsnywwzak` (shared — we hit the Supabase project limit; also hosts a courts/booking app).
-- **Our app tables:** in `public`, prefixed `anki_` (visible in Table Editor). Only **three** — cards/groups/settings live in the Sheet now, not the DB:
-  - `anki_users` (moodle_sub, display_name)
-  - `anki_reviews` (FSRS state per user/card, keyed by `(user_id, card_key)`; `card_key` = hash of `front+back` from `lib/cardkey.ts`; `introduced_at` = when a card was first seen, used for the daily new-card limit). **Stores the full ts-fsrs `Card`, incl. `learning_steps`** (the position in the learning steps `1m`/`10m`). This column is REQUIRED: without it a card can't graduate Learning→Review and stays stuck at 10 min forever — dropping any ts-fsrs Card field silently breaks scheduling. Migration `scripts/add-learning-steps.ts`.
-  - `anki_review_log` (one row per rating event, keyed by `(user_id, card_key)`; powers the day-streak)
-  - All have **RLS enabled with no policies** → not reachable via the public PostgREST API. The server talks to them via direct Postgres connection (`DATABASE_URL` pooler), which bypasses RLS.
-  - **Removed 2026-07-13:** `anki_cards`, `anki_card_groups`, `anki_settings` (migration `scripts/migrate-to-cardkey.ts` backfilled `card_key` from `anki_cards` then dropped them). Do NOT recreate — cards/groups/settings are Sheet-only.
-- **ltijs system tables:** live in `public` (unprefixed: `platforms`, `idtokens`, `contexttokens`, `platformStatuses`, `publickeys`, `privatekeys`, `accesstokens`, `nonces`, `states`, `SequelizeMeta`). Schema isolation was attempted (`anki_lti`) but is **not feasible**: ltijs-sequelize migrations use unqualified table names and the transaction pooler (required for serverless) ignores the `search_path` startup option. Names don't collide with the courts app. All are **RLS-locked** (they hold private keys/tokens; ltijs connects as `postgres` which bypasses RLS).
-- For OUR app tables, never create bare-named tables in `public` — always `anki_` prefix. (ltijs tables are the documented exception, managed by the library.)
-- **Card data source of truth = the Google Sheet, read live** (no DB copy). Cards never enter Postgres; only per-user progress does. Do NOT hand-write card data — manual transcription of Arabic corrupts rows.
-- Access via the `supabase` MCP server (needs a Personal Access Token) or directly via the `DATABASE_URL` pooler (one-off scripts use `./node_modules/.bin/tsx --env-file=.env.local`).
+`anki_settings.access_mode`: `open` (svi vide sve nearhivirano) ili `groups` (primeni raspored).
+Admin uvek vidi sve.
+
+## Baza (Supabase, projekat `apwwevsyealtsnywwzak`)
+
+Deljeni projekat (hostuje i courts/booking app). **Naše tabele su isključivo `anki_`-prefiksovane.**
+
+| tabela | šta drži |
+|---|---|
+| `anki_lessons` | lekcije (`naziv` unique, `redosled`) |
+| `anki_words` | reči (`front`, `back`, `lesson_id`, `card_key` unique, `arhivirana`) |
+| `anki_access` | ko/kada vidi: `(course_id, group_id, lesson_id)` unique + `open_from date` |
+| `anki_user_groups` | članstvo iz Moodle-a, PK `(user_id, course_id, group_id)` |
+| `anki_settings` | `key`/`value` podešavanja |
+| `anki_users` | `moodle_sub` (= Moodle user id) → interni `id` |
+| `anki_reviews` | FSRS stanje, unique `(user_id, card_key)`; **`learning_steps` je OBAVEZAN** |
+| `anki_review_log` | jedan red po oceni; `prev_state jsonb` služi za „Poništi" |
+
+- Sve imaju **RLS uključen bez policy-ja** → nedostupne preko javnog PostgREST-a. Server im prilazi
+  direktnom Postgres konekcijom (`DATABASE_URL` pooler, port 6543), koja zaobilazi RLS.
+- **`card_key` se zamrzava pri kreiranju reči** (`lib/cardkey.ts`, hash `front+back`) i posle se
+  NIKAD ne menja. Zato admin sme da ispravi tipfeler ili doda harekete a da napredak preživi.
+  Ranije se računao na svako čitanje, pa je svaka izmena teksta tiho resetovala napredak.
+- Reči se **arhiviraju, ne brišu** (`arhivirana = true`) — brisanje bi ostavilo siročiće u `anki_reviews`.
+- Ne kreiraj tabele bez `anki_` prefiksa. Izuzetak su **ltijs** sistemske tabele u `public`
+  (`platforms`, `idtokens`, `contexttokens`, `platformStatuses`, `publickeys`, `privatekeys`,
+  `accesstokens`, `nonces`, `states`, `SequelizeMeta`) — njima upravlja biblioteka, ne diraj ih.
+  Schema izolacija (`anki_lti`) je pokušana i **nije izvodljiva**: ltijs-sequelize koristi
+  nekvalifikovana imena, a transaction pooler ignoriše `search_path`.
+
+## FSRS — parametri su bili uzrok najvećeg produkcijskog bag-a
+
+`lib/fsrs.ts` čita parametre iz `anki_settings`, **nikad ts-fsrs default-e**. Default `maximum_interval`
+je 36500 dana (100 godina) i `enable_fuzz` je false. Sa njima „Lako" na novoj kartici daje 8 dana,
+pa 66, pa 397 — reč nestane studentu preko godinu dana i deck mu se isprazni.
+
+| podešavanje | vrednost | zašto |
+|---|---|---|
+| `maximum_interval` | 90 | 240 dana za početni arapski nema smisla |
+| `request_retention` | 0.90 | preporuka za jezike je 0.85–0.90 |
+| `enable_fuzz` | uvek `true` (u kodu) | bez toga sve kartice padnu istog dana |
+| `new_per_day` | 10 | ponavljanja su neograničena |
+| `review_ahead_days` | 3 | koliko unapred sme „Vežbaj još" |
+
+`previewIntervals()` koristi `scheduler.repeat()` da pošalje intervale za sve četiri ocene uz svaku
+karticu — `/study` ih ispisuje na dugmadima. **„Dobro" je vizuelno primarno, „Lako" stišano**:
+studenti su „Lako" pritiskali u 51,6% slučajeva jer je bilo jedino puno plavo dugme.
+
+`scripts/recap-intervals.ts` jednokratno skraćuje termine preko `maximum_interval` (pokrenuto
+2026-09-03: 444 kartice vraćene u opticaj).
+
+Streak (`computeStreak`) **prašta jedan propušten dan po sedam dana niza**. Ranije je preskočen dan
+obarao niz na nulu, što je pogodilo 145 od 148 studenata i bilo glavni razlog prijave „sve se resetuje".
 
 ## Moodle
 
-- Instance: `https://learn.ulum.rs` (`NEXT_PUBLIC_MOODLE_URL`). LTI 1.3 platform, registered (client `HwtO0SEjOBUdFAO`, deployment `1`). Launch flow: `/api/lti/login` (OIDC) → `/api/lti/launch` → sets `anki_session` cookie → 303 redirect to `/study` (no ltik in the URL).
-- **Identity via a signed session cookie** (NOT ltik). At launch, `onConnect` builds `{sub, name, groups}`, signs it with `LTI_KEY` (jsonwebtoken, 30d) and sets the httpOnly cookie `anki_session` (`lib/session.ts`), then 303-redirects to `/study` (no ltik in the URL). The App Router routes `GET /api/cards/due` + `POST /api/review` read that cookie via `resolveUser` (`lib/identity.ts`): valid cookie → real student (`token.user` = Moodle `sub` → `anki_users`, own FSRS progress, name shown in `/study`); no/invalid cookie → dev fallback (`dev-local`, sees all). This makes refresh work and decouples from ltik expiry. The student's group IDs are read once at launch from the LTI **custom parameter** and cached in the cookie.
-- **Access model = per-word groups, Model B, filtered live in JS.** A card is shown to a student **iff it is checked (`TRUE`) for at least one group the student is in**; a card with no group checked is shown to **nobody**. `filterVisible(cards, groupIds)` in `lib/sheets.ts`: `groupIds === null` (GROUPS_ENABLED off, OR **admin**, OR dev) → sees ALL; otherwise keeps only cards whose `groups[]` intersects the student's. Admin/dev bypass is in `/api/cards/due` (`GROUPS_ENABLED && !isDev && !isAdmin ? groups : null`) so a teacher in no group still previews everything. `lesson` is display metadata only. **Consequence: a real student in NO group (or whose groups have no checked words) sees NOTHING — every student must be in a group with checked words.**
-- **Group access = LTI custom parameter, NOT NRPS.** Core Moodle does **not** send group names via NRPS (groups aren't in the [IMS NRPS spec](https://www.imsglobal.org/spec/lti-nrps/v2p0); only the contributed celtic-project plugin adds them). What core Moodle *can* do is the custom-parameter substitution `$Moodle.Person.userGroupIds`, which yields the **numeric group IDs** the user is in (no names). So: in the Moodle External Tool config add a Custom parameter **`groupids=$Moodle.Person.userGroupIds`**. At launch `getGroupsFromCustom` (`lib/lti.ts`) reads `token.platformContext.custom.groupids`, splits on `,`/`;`/space → `groups` = ID strings, cached in the session cookie. We match by ID (not name) because Moodle gives no name — the sheet header carries both: `Name (ID)`, display name for humans, ID for matching.
-- **⚠️ Why `groupids` comes back EMPTY (the recurring bug): the substitution is empty for a user who is in NO group** — which is exactly the instructor/admin case. It is *not* a wiring bug. Always test group filtering by launching as a **student who is a member of a group**, never as yourself/instructor. Other empty causes: launch not in a course context; custom param not actually saved on the tool (each line `key=value`, no quotes); very old Moodle. The `$Context.id` substitution (course id) and the `sub` claim (Moodle user id) are always present. Confirmed via Moodle docs/tracker (MDL-72421): `userGroupIds` is IDs-only and empty for non-members.
-- **✅ ACTIVE mechanism = Moodle Web Services (implemented 2026-07-13).** On this Moodle (5.1.3) the custom-param `$Moodle.Person.userGroupIds` substitutes to **empty** even when the student IS in a group (confirmed via the full-`custom`-claim dump on `/admin`: `custom.groupids` came back `""`, likely because the group is in no *grouping*). So at launch `onConnect` (`lib/lti.ts`) calls `fetchUserCourseGroups(courseId, sub)` (`lib/moodle.ts`) → REST `core_group_get_course_user_groups` → returns each group's **id AND name**. `courseId` is derived from the token with **no extra custom param** (`courseIdFromToken`: parses `/CourseSection/<id>/` out of the NRPS `context_memberships_url`, which is present when NRPS is on). The student's cached `groups` = **both** the numeric ids and the names, so a Sheet header can be `Ime` OR `Ime (ID)` — both match `filterVisible`. The custom-param path is kept as a **fallback** if `MOODLE_WS_TOKEN` is unset or WS returns nothing.
-  - **Setup (once, admin):** enable Web Services + REST protocol; External services → add function `core_group_get_course_user_groups` → Create token for a user with `moodle/site:accessallgroups` (admin/manager); set `MOODLE_WS_TOKEN` on Vercel. No Sheet change needed — headers are already group names.
-  - `sub` (LTI `token.user`) = the Moodle **numeric user id**, which is what the WS `userid` needs.
-- **Flags:** `GROUPS_ENABLED` (default false) gates **filtering** — false → `filterVisible(cards, null)` (everyone sees every active card); true → `filterVisible(cards, user.groups)` (in `/api/cards/due`). `GROUPS_DEBUG=true` is a safe **diagnostic** that does NOT filter: `/api/me` returns `{groups, groupsRaw, groupsDebug}` and `/admin` shows the raw `groupids` custom value + parsed IDs so the teacher can confirm wiring and discover the IDs. `RESOLVE_GROUPS = GROUPS_ENABLED || GROUPS_DEBUG` gates whether the custom param is read at all. `[GROUPS_DEBUG]` console logs (Vercel runtime logs) print the custom claim + parsed ids.
-- **Rollout:** (1) deploy; (2) add Custom param `groupids=$Moodle.Person.userGroupIds` in Moodle + set `GROUPS_DEBUG=true` on Vercel; (3) find each group's numeric ID (Moodle: Course → Participants → Groups → select group → the URL `.../group/index.php?...&group=ID`, or **launch as a student in that group** and read the ID on `/admin`); (4) put `Name (ID)` in the CardsV2 group headers (`pnpm checkboxes` keeps the checkbox widgets working regardless of header text); (5) tick the words in the Sheet (no sync — live); (6) set `GROUPS_ENABLED=true`, drop `GROUPS_DEBUG`. Known groups: `arapski_jezik_decembar_2025`, `Šapat Kur'ana` (IDs TBD — read on /admin as a student).
-- **Discarded approach (history):** first tried NRPS with `?groups=true` (`getMembers`) — doesn't work on core Moodle (returns members but no group data), confirmed empty on a live `GROUPS_DEBUG` launch. Replaced by the custom-param approach above.
-- `pnpm checkboxes` (`scripts/setup-group-checkboxes.ts`) uses the service account with read-write scope to set BOOLEAN data-validation (checkboxes) on every group column (E+); MCP can't set data validation, this script can.
-- **Admin = LTI role.** At launch, `onConnect` checks the roles claim; Instructor/Administrator/Manager → `isAdmin` in the session cookie. `/api/me` exposes `{name, isAdmin}`. In `/study` the header menu (≡) shows admin actions (Admin panel) only for admins; everyone gets "Osveži iz Sheet-a" (busts the 5-min cache via `?fresh=1`) / Home. `/admin` has a manual "Osveži iz Sheet-a" + the group diagnostics. Dev fallback (no cookie) is admin only in development (`NODE_ENV !== 'production'`), never in prod. (There is no `/api/sync` / `SYNC_SECRET` flow anymore.)
-- The Next.js↔ltijs bridge (`pages/api/lti/[...path].ts`) must `delete req.cookies` (Next pre-populates it, which makes cookie-parser skip and never set `req.secret` → signed-cookie failure).
+- Instanca `https://learn.ulum.rs`, LTI 1.3 (client `HwtO0SEjOBUdFAO`, deployment `1`).
+  Tok: `/api/lti/login` → `/api/lti/launch` → cookie → 303 na `/study`.
+- **Identitet je potpisan cookie `anki_session`** (`lib/session.ts`), ne ltik. Nosi
+  `{sub, name, courseId, isAdmin}`. `sameSite=none; secure; httpOnly; partitioned` —
+  **`partitioned` (CHIPS) je obavezan**, inače Safari/Chrome odbace kolačić u Moodle iframe-u.
+- **Grupe idu preko Web Services-a, ne preko LTI custom parametra.** Supstitucija
+  `$Moodle.Person.userGroupIds` na ovoj instanci vraća prazno i kad student JESTE u grupi.
+  Pri svakom launch-u `onConnect` zove `core_group_get_course_user_groups` i upisuje članstvo u
+  `anki_user_groups` (samo za taj kurs; ostali kursevi ostaju netaknuti).
+- Odobrene WS funkcije (servis „Anki groups", id 3): `core_group_get_course_user_groups`,
+  `core_group_get_course_groups`, `core_course_get_courses_by_field`, `core_enrol_get_enrolled_users`,
+  `core_group_get_group_members`. Token `MOODLE_WS_TOKEN`, korisnik sa `moodle/site:accessallgroups`.
+- `courseIdFromToken` izvlači kurs iz NRPS URL-a (`/CourseSection/<id>/`) — ne treba dodatni custom parametar.
+- **Struktura:** kurs 2 „Arapski jezik (Kompletan kurs)" + moduli (14, 16–23). Grupe se zovu npr.
+  `Jun 2026`, `Decembar 2025`, `Septembar 2026` — **isto ime postoji u više kurseva sa različitim id-em**
+  (npr. `Jun 2026` je id 49 u kursu 17 i id 34 u kursu 21). Zato je ključ u `anki_access`
+  `(course_id, group_id)`, nikad ime.
+- ⚠️ Kurs 2 ima četiri skoro identične grupe: `jun 2026` (52), `jun_2026` (53), `Jun_2026` (54),
+  `jun-2026` (58). Nisu obrisane — traži potvrdu pre bilo kakvog čišćenja.
+
+## Admin
+
+- **Admin = imenovana lista Moodle user id-eva u `ADMIN_MOODLE_IDS`** (`lib/admin.ts`), NIJE LTI rola.
+  Sa 9 kurseva bi kroz rolu svaki instruktor mogao da obriše ceo rečnik. Trenutno: `2` (Dzenis Pepic).
+  `isAdmin` iz cookie-ja se ne veruje — `resolveUser` ga uvek preračuna iz liste.
+- `/admin` je zaštićen serverski (`app/admin/layout.tsx` → redirect), a svaka `/api/admin/*` ruta
+  dodatno proverava `isAdmin` kroz `withAdmin` (`lib/api.ts`).
+- Panel ima pet kartica: Reči · Raspored (matrica lekcija × grupa sa datumima) · Kursevi i grupe
+  (uživo iz Moodle-a) · Ko šta vidi (simulator + upozorenja) · Podešavanja.
+- **Bez sesije nema pristupa u produkciji.** `resolveUser` vraća `null`, rute vraćaju 401,
+  a korisnik ide na `/nije-prijavljen`. Dev fallback (`dev-local`) radi samo van produkcije.
+
+## Skripte
+
+Sve prate isti obrazac: `pool` iz `lib/db`, transakcija gde je potrebno, **dry-run po difoltu**,
+`--apply` za stvarni upis, sažetak sa brojevima na kraju.
+
+| komanda | šta radi |
+|---|---|
+| `pnpm migrate` | uvoz iz Sheet-a u bazu (jednokratno, odrađeno) |
+| `pnpm recap` | skrati termine preko `maximum_interval` |
+| `pnpm verify` | dokaz da nijedan student ne gubi reči iz vidokruga |
+| `pnpm sync-groups` | popuni `anki_user_groups` iz Moodle-a za sve upisane |
+| `pnpm typecheck` / `pnpm lint` | pre svakog commit-a |
+
+Pokretanje van pnpm skripti: `./node_modules/.bin/tsx --env-file=.env.local scripts/<ime>.ts`.
+
+## Dizajn (prati ulum.rs)
+
+Svetla tema, Roboto, zaobljene kartice, meke senke. Boje su Tailwind 4 `@theme` tokeni u
+`app/globals.css` — **koristi utility klase, ne hardkoduj hex**: `ulum-blue` `#284b70` (primarno,
+naslovi, prednja strana), `ulum-green` `#77a290` (uspeh, odgovori, „Dobro"), `ulum-pink` `#cc3366`
+(greške, „Ponovo"), `ulum-yellow` `#fdd05a` („Teško", tamni tekst na njemu), `ulum-cream` `#f4efe6`
+i `ulum-paper` `#faf7f2` (pozadine), `ulum-ink` `#33373d` (tekst). Sve je na bosanskom (`lang="bs"`).
+
+Konvencije: panel = `rounded-2xl bg-white shadow-sm p-5`, kartica = `rounded-3xl shadow-md`,
+greška klijentu uvek kao `{ error: string }` uz odgovarajući HTTP status.
+
+## Zamke koje su nas već koštale
+
+1. `pages/api/lti/[...path].ts` **mora** raditi `delete req.cookies` — Next pre-popunjava taj objekat,
+   pa cookie-parser preskoči i nikad ne postavi `req.secret` → potpisani kolačići pucaju.
+2. Ne dodavati `X-Frame-Options` — oborio bi LTI launch. Uokvirivanje se kontroliše samo
+   kroz CSP `frame-ancestors` u `next.config.ts`.
+3. `learning_steps` se mora čuvati u `anki_reviews`; bez njega kartica ne diplomira iz Learning
+   u Review i zaglavi se na 10 minuta.
+4. ESLint pravilo `react-hooks/set-state-in-effect` puca na „dohvati na mount" obrazac. Gde je
+   moguće, prvi izraz u async funkciji treba da bude `await`; gde nije, stoji ciljani disable sa razlogom.
+5. Ovo nije Next.js kakav znaš iz treninga (v16) — proveri `node_modules/next/dist/docs/` pre pisanja.
