@@ -1,36 +1,14 @@
 import { Provider as lti } from 'ltijs';
 import Database from 'ltijs-sequelize';
 import { signSession } from './session';
-import { fetchUserCourseGroups, courseIdFromToken } from './moodle';
+import { fetchUserCourseGroups, courseIdFromToken, courseNameFromToken } from './moodle';
+import { ensureUser } from './identity';
+import { syncUserGroups } from './access';
+import { isAdminSub } from './admin';
 
 export { lti };
 
-const GROUPS_ENABLED = process.env.GROUPS_ENABLED === 'true';
-const GROUPS_DEBUG = process.env.GROUPS_DEBUG === 'true';
-// Resolve-uj grupe i kad je filter upaljen i kad je samo dijagnostika.
-const RESOLVE_GROUPS = GROUPS_ENABLED || GROUPS_DEBUG;
-
 /* eslint-disable @typescript-eslint/no-explicit-any */
-
-/**
- * Grupe studenta iz LTI **custom parametra** (ne NRPS — core Moodle ne šalje grupe preko NRPS-a).
- * U Moodle External Tool config-u podesi custom parametar:
- *     groupids=$Moodle.Person.userGroupIds
- * Moodle pri launch-u zameni to listom ID-eva grupa korisnika (npr. "7,8").
- * Vraća { ids, raw } — ids = parsirani ID-evi (string), raw = original (za dijagnostiku).
- */
-function getGroupsFromCustom(token: any): { ids: string[]; raw: string } {
-  const custom: any = token?.platformContext?.custom ?? {};
-  const raw = String(custom.groupids ?? custom.groupIds ?? custom.group_ids ?? '');
-  const ids = raw
-    .split(/[;,\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (GROUPS_DEBUG) {
-    console.log('[GROUPS_DEBUG] custom claim:', custom, '| groupids raw:', JSON.stringify(raw), '| ids:', ids);
-  }
-  return { ids, raw };
-}
 
 function parseDbUrl(url: string) {
   // postgresql://user:pass@host:port/db
@@ -70,62 +48,52 @@ export function getLtiApp() {
       },
     );
 
-    // Launch: identitet (sub, ime, grupe) -> potpisan session kolačić (30 dana).
-    // Dalje app čita kolačić, pa radi na refresh bez ltik-a u URL-u.
-    // 303 da posle Moodle POST launch-a browser uradi GET na /study.
+    /**
+     * Launch: identitet -> potpisan session kolačić, članstvo u grupama -> baza.
+     *
+     * Grupe se upisuju u `anki_user_groups` (a ne u kolačić) pa promena članstva u
+     * Moodle-u ima efekta odmah pri sledećem ulasku, bez čekanja isteka kolačića.
+     * 303 da posle Moodle POST launch-a browser uradi GET na /study.
+     */
     lti.onConnect(async (token: any, _req: unknown, res: any) => {
-      const sub: string = token.user;
+      const sub: string = String(token.user);
       const name: string | null = token.userInfo?.name ?? token.userInfo?.given_name ?? null;
+      const courseId = courseIdFromToken(token);
+      const courseName = courseNameFromToken(token);
 
-      // Admin = instruktor/administrator/menadžer u Moodle-u (LTI role claim).
-      const roles: string[] = token.platformContext?.roles ?? token.roles ?? [];
-      const isAdmin = roles.some((r) =>
-        /instructor|administrator|manager|contentdeveloper/i.test(String(r)),
-      );
-
-      let groups: string[] = []; // grupe studenta: ID-evi I IMENA (matchujemo po oba)
-      let groupsRaw: string | undefined; // dijagnostika (izvor + vrednost)
-      let customDebug: string | undefined; // ceo custom claim (dijagnostika)
-      if (RESOLVE_GROUPS) {
-        // 1) Web Services (pouzdano, daje IMENA) — ako je MOODLE_WS_TOKEN podešen.
-        const courseId = courseIdFromToken(token);
-        if (process.env.MOODLE_WS_TOKEN && courseId && sub) {
-          const mg = await fetchUserCourseGroups(courseId, sub);
-          if (mg.length) {
-            // Student.groups sadrži i ID-eve i imena -> zaglavlje u Sheet-u
-            // može biti "Ime" ILI "Ime (ID)" — oba se poklapaju.
-            groups = [...mg.map((g) => String(g.id)), ...mg.map((g) => g.name)];
-            groupsRaw = `ws(course ${courseId}): ${mg.map((g) => `${g.name}(${g.id})`).join(', ')}`;
-          } else {
-            groupsRaw = `ws(course ${courseId}): (nijedna grupa)`;
-          }
+      try {
+        const userId = await ensureUser(sub, name);
+        if (courseId) {
+          const grupe = await fetchUserCourseGroups(courseId, sub);
+          await syncUserGroups(
+            userId,
+            courseId,
+            grupe.map((g) => ({ id: g.id, name: g.name })),
+            courseName,
+          );
         }
-        // 2) Fallback: custom param groupids (ako WS nije podešen ili nije dao ništa).
-        if (groups.length === 0) {
-          const g = getGroupsFromCustom(token);
-          groups = g.ids;
-          groupsRaw = groupsRaw ? `${groupsRaw} | custom: ${JSON.stringify(g.raw)}` : g.raw;
-        }
-      }
-      if (GROUPS_DEBUG) {
-        // Ispiši TAČNO šta je stiglo: ceo custom objekat + koji ključevi postoje u
-        // platformContext-u (da vidimo šalje li Moodle custom uopšte i pod kojim imenom).
-        const pc: any = token?.platformContext ?? {};
-        customDebug = JSON.stringify({
-          custom: pc.custom ?? null,
-          customKeys: Object.keys(pc.custom ?? {}),
-          platformContextKeys: Object.keys(pc),
-        });
-        console.log('[GROUPS_DEBUG] customDebug:', customDebug);
+      } catch (e) {
+        // Launch ne sme da padne zbog grupa — student i dalje ulazi, samo mu se
+        // članstvo nije osvežilo (vidi i dalje ono na čemu ima napredak).
+        console.error('[LTI] osvežavanje grupa nije uspelo:', e instanceof Error ? e.message : e);
       }
 
-      const session = signSession({ sub, name, groups, isAdmin, groupsRaw, customDebug });
+      const session = signSession({
+        sub,
+        name,
+        courseId: courseId || null,
+        isAdmin: isAdminSub(sub),
+      });
+
       res.cookie('anki_session', session, {
         httpOnly: true,
         secure: true,
         sameSite: 'none',
+        // CHIPS: bez ovoga browseri koji gase third-party kolačiće (Safari ITP,
+        // Chrome) odbacuju kolačić unutar Moodle iframe-a i student ispada iz sesije.
+        partitioned: true,
         path: '/',
-        maxAge: 365 * 24 * 60 * 60 * 1000, // ~godinu dana; progres u bazi je doživotan po `sub`
+        maxAge: 365 * 24 * 60 * 60 * 1000,
       });
       return res.redirect(303, '/study');
     });

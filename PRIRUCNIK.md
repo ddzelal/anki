@@ -1,104 +1,106 @@
-# Ulum — Arapske kartice · Priručnik za administratora sadržaja
+# Ulum — Arapske kartice · Priručnik za administratora
 
-Studenti uče arapske reči karticama koje se otvaraju iz Moodle-a. Kao administrator
-sadržaja upravljaš **samo na dva mesta**:
+Studenti uče arapske reči karticama koje otvaraju iz Moodle-a. Sve što kontrolišeš je
+**u samoj aplikaciji**, u admin panelu. Google Sheet se više ne koristi.
 
-- **Google Sheet** — reči, lekcije, uključeno/isključeno, i ko koju reč vidi
-- **Moodle grupe** — koji student je u kojoj grupi
-
-Nema baze, nema koda, nema „sinhronizacije“. Ono što upišeš u Sheet je odmah izvor istine.
+Panelu se pristupa tako što uđeš u kartice kroz Moodle, pa u meniju (≡) izabereš **Admin panel**.
+Vidi ga samo tvoj nalog.
 
 ---
 
-## 1. Google Sheet — tab `CardsV2`
+## 1. Reči
 
-Svaki red = jedna kartica. Kolone:
+Levo su lekcije, desno reči te lekcije.
 
-| Kolona | Šta znači |
+- **Dodavanje jedne reči** — upiši arapski i prevod, pa `Dodaj`.
+- **Izmena** — klikni u polje, ispravi, klikni van polja. Čuva se odmah.
+  > Ispravka teksta **ne briše napredak studenata**. Slobodno dodaj harekete ili ispravi tipfeler.
+- **Brisanje** — dugme `✕` **arhivira** reč: nestaje studentima iz opticaja, ali se njihov
+  dosadašnji napredak čuva. Pravo brisanje ne postoji, i to je namerno.
+- **Više reči odjednom** — otvori „Nalepi više reči odjednom" i nalepi iz Excela
+  (jedan red = jedna reč, arapski i prevod razdvojeni tabom). Duplikati se same preskaču.
+- **Nova lekcija** — polje ispod spiska lekcija.
+
+---
+
+## 2. Raspored — ko šta i kada vidi
+
+Ovo je srce sistema. Matrica: **red = lekcija, kolona = grupa** (ispod imena grupe piše iz kog je kursa).
+
+| polje | značenje |
 |---|---|
-| `front` | Prednja strana kartice (npr. arapska reč) |
-| `back` | Poleđina — prevod / odgovor |
-| `lesson` | Oznaka lekcije, npr. `Lekcija 1`. Ako ostaviš prazno, red **nasleđuje** lekciju iz reda iznad |
-| kolone za grupe (od kolone **D** nadalje) | Svaka kolona je jedna Moodle grupa. **Ime kolone (red 1) mora biti tačno ime grupe iz Moodle-a.** Kvačica ✓ u ćeliji = ta reč je vidljiva toj grupi |
+| 🟩 zeleno ✓ | lekcija je otvorena toj grupi **sada** |
+| 🟨 žuto ⏱ | otvoriće se **na upisani datum**, sama |
+| ⬜ sivo | zatvoreno |
 
-> 💡 Za dodavanje reči samo dopiši nove redove. Za novu grupu — dodaj novu kolonu i u red 1
-> upiši ime grupe. (Ako nova kolona nema kvačice-widget, javi IT-ju da pokrene `pnpm checkboxes` — jednom.)
+- **Klik na kvadratić** otvara ili zatvara lekciju.
+- **Datum** pored kvadratića zakazuje otvaranje. Ostavi prazno = otvoreno odmah.
+  Tako možeš unapred rasporediti ceo semestar i više se ne vraćati.
 
----
-
-## 2. NAJVAŽNIJE pravilo: ko vidi koju reč
-
-**Student vidi reč SAMO ako je ta reč čekirana ✓ za neku grupu u kojoj je taj student.**
-
-- ✅ Reč čekirana za grupu `arapski_jezik_decembar_2025` → vide je **samo** članovi te grupe
-- ❌ Reč **bez ijedne kvačice** → **NIKO je ne vidi**
-- ❌ Reč čekirana samo za grupu u kojoj student **nije** → **ne vidi je**
-
-> ⚠️ **Zato svaki student mora biti u nekoj grupi, i reči moraju biti čekirane za tu grupu** —
-> inače taj student ne vidi ništa. Prazna kolona = niko ne uči tu reč.
-
-**Primer:** ako `arapski_jezik_decembar_2025` cohort treba da uči Lekcije 1–5, čekiraj sve te reči
-u koloni `arapski_jezik_decembar_2025`. (Selektuj ćelije u toj koloni pa ih sve zakači odjednom.)
+> **Zatvaranje lekcije ne oduzima napredak.** Student koji je već počeo tu lekciju nastavlja da
+> ponavlja svoje reči. Zatvaranje samo sprečava da dobije **nove** reči iz nje.
 
 ---
 
-## 3. Google Sheet — tab `Settings`
+## 3. Kursevi i grupe
 
-Podešavanja aplikacije u obliku `key | value`. Za sada:
+Lista dolazi **uživo iz Moodle-a**. Izabereš kurs → vidiš njegove grupe.
+Dugme `Otvori sve lekcije` je prečica kad praviš novu grupu — otvori sve, pa u Rasporedu
+zatvori ono što još nije na redu.
 
-| Ključ | Značenje |
+> Grupe se **biraju iz liste, ne kucaju**. Zato ime grupe više ne može da se razmimoiđe sa Moodle-om —
+> to je ranije bio čest uzrok da student ne vidi ništa.
+
+**Novog studenta dodaješ u Moodle-u** (kurs → Participants → Groups). Kad sledeći put uđe u
+kartice, aplikacija sama pokupi njegovu grupu.
+
+---
+
+## 4. Ko šta vidi
+
+Kad se student požali, ovde dobiješ odgovor za deset sekundi: izabereš ga sa liste i vidiš
+u kojim je grupama, koliko reči vidi, koliko ima za danas i napredak po lekcijama.
+
+Gore stoje tri upozorenja koja vredi povremeno pogledati:
+- koliko studenata **nije ni u jednoj grupi**
+- koliko **grupa nema nijednu otvorenu lekciju**
+- koliko **lekcija nema nijednu reč**
+
+---
+
+## 5. Podešavanja
+
+| podešavanje | šta radi |
 |---|---|
-| `new_per_day` | Koliko **novih** reči dnevno dobija svaki student (podrazumevano **10**). Ponavljanja već viđenih reči su **neograničena** |
+| **Novih reči dnevno** | koliko NOVIH reči student dobija dnevno (ponavljanja su neograničena) |
+| **Najduži interval (dana)** | koliko najduže reč sme da „nestane". Preporuka: 90 |
+| **Ciljana retencija** | koliko procenata reči treba da pogodi kad dođu na red. 0.90 za jezike |
+| **Vežbaj još — dana unapred** | kad student sve odradi, koliko dana unapred sme da povuče |
+| **Režim pristupa** | ⚠️ vidi ispod |
+
+### Režim pristupa — jedino podešavanje koje traži oprez
+
+- **`Otvoreno svima`** (trenutno uključeno) — grupe se ignorišu, svaki student vidi sve reči.
+- **`Po grupama`** — primenjuje se raspored iz kartice Raspored.
+
+**Pre nego što prebaciš na „Po grupama":**
+
+1. U kartici **Ko šta vidi** proveri koliko studenata je bez grupe. Trenutno **196 studenata je
+   upisano u kurs ali nije ni u jednoj grupi** — njih rasporedi u Moodle-u.
+2. U **Rasporedu** otvori bar jednu lekciju svakoj grupi koja se koristi.
+3. Tek onda prebaci režim.
+
+Studenti koji su već učili **ne mogu izgubiti svoje reči** ni u jednom režimu — to je ugrađeno.
+Ali student bez grupe neće dobijati **nove** reči dok ga ne rasporediš.
 
 ---
 
-## 4. Moodle — grupe i članstvo
+## 6. Šta se promenilo za studente
 
-U kursu: **Participants → Groups**. Tu praviš grupe i dodaješ studente u njih.
-
-> 🔗 **Veza Sheet ↔ Moodle je IME grupe.**
-> Ime grupe u Moodle-u mora biti **identično** imenu kolone u `CardsV2` — slovo u slovo.
-> Npr. grupa `arapski_jezik_decembar_2025` u Moodle-u ↔ kolona `arapski_jezik_decembar_2025` u Sheet-u.
-
-Aplikacija sama pročita u kojim je grupama ulogovani student i pokaže mu odgovarajuće reči.
-Student ne mora ništa da radi — samo klikne link u kursu.
-
----
-
-## 5. Recept: dodavanje nove grupe
-
-1. U Moodle kursu napravi grupu (npr. `arapski_jezik_2026`) i dodaj studente u nju.
-2. U Sheet-u `CardsV2` dodaj **novu kolonu**; u red 1 upiši **tačno to isto ime** grupe.
-3. Čekiraj ✓ reči koje ta grupa treba da vidi (reči bez kvačice ionako vide svi).
-4. Gotovo. Promena je kod studenata za par minuta.
-
----
-
-## 6. Kad se promene vide + kako student uči
-
-**Kad se vide izmene:** izmene u Sheet-u stižu studentima **za ~5 minuta**, ili **odmah** kad
-neko klikne **„Osveži iz Sheet-a“** u aplikaciji (admin meni ≡, ili na `/admin` stranici).
-
-**Kako student uči:** otvori link u Moodle-u → vidi karticu → *Prikaži odgovor* → oceni:
-**Ponovo / Teško / Dobro / Lako**. Pametan algoritam (spaced repetition) odlučuje kada se reč
-vraća. Napredak (šta je naučeno, „🔥 niz dana“) pamti se po svakom studentu i traje.
-
----
-
-## 7. Šta NE raditi
-
-- ❌ **Ne menjaj naglo `front`/`back` postojeće reči.** Napredak se veže za sadržaj kartice —
-  ako promeniš tekst, aplikacija je tretira kao novu reč (stari napredak za nju se gubi).
-  Ispravka sitne greške u kucanju je OK, ali znaj posledicu.
-- ❌ **Ne preimenuj Moodle grupu** bez da preimenuješ i kolonu u Sheet-u (i obrnuto) — veza po
-  imenu se prekine i grupa prestane da vidi reči.
-- ❌ **Ne diraj druge tabove ni bazu.** Radi samo u `CardsV2` i `Settings`.
-
----
-
-## 🔧 Za IT (jednom, već podešeno)
-
-Aplikacija čita grupe iz Moodle-a preko Web Services tokena (`MOODLE_WS_TOKEN`) i funkcije
-`core_group_get_course_user_groups`. Ako se ikad promeni Moodle server ili token istekne,
-napravi nov token (External service „Anki groups“) i ubaci ga u Vercel env. Filtriranje po
-grupama gase/pale env flag `GROUPS_ENABLED` (`true` = filtrira, `false` = svi vide sve aktivne).
+- Na dugmadima sada piše **kada se reč vraća** (`Ponovo 10min · Dobro 2d · Lako 4d`), pa student
+  vidi posledicu pre klika. „Dobro" je sada glavno dugme.
+- **Reč više ne može da nestane na mesece.** Ranije je „Lako" umeo da je odgurne i preko godinu dana.
+- **Niz (🔥) prašta jedan propušten dan nedeljno** — ne pada više na nulu zbog jednog preskočenog dana.
+- Kad sve odrade, dobiju dugme **„Vežbaj još"** umesto praznog ekrana.
+- Postoji **„Poništi poslednju"** za slučajni klik.
+- Ko otvori aplikaciju mimo Moodle-a dobija jasnu poruku da nije prijavljen.

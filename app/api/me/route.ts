@@ -1,24 +1,25 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import { resolveUser } from '@/lib/identity';
-import { SESSION_COOKIE } from '@/lib/session';
+import { currentUser } from '@/lib/api';
+import { getUserGroups } from '@/lib/access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-/** GET /api/me — ko je ulogovan i da li je admin (za UI). */
+/**
+ * GET /api/me — ko je prijavljen. Vraća 401 bez sesije (UI tada prikaže
+ * "uđi kroz Moodle"). Dijagnostika o grupama ide samo administratoru.
+ */
 export async function GET() {
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  const user = await resolveUser(token);
-  const groupsDebug =
-    process.env.GROUPS_DEBUG === 'true' || process.env.GROUPS_ENABLED === 'true';
+  const user = await currentUser();
+  if (!user) {
+    return NextResponse.json({ error: 'Nisi prijavljen', nijePrijavljen: true }, { status: 401 });
+  }
+
   return NextResponse.json({
     name: user.name,
     isAdmin: user.isAdmin,
     dev: user.isDev,
-    groups: user.groups,
-    groupsRaw: user.groupsRaw ?? null,
-    customDebug: user.customDebug ?? null,
-    groupsDebug,
+    courseId: user.courseId,
+    grupe: user.isAdmin ? await getUserGroups(user.userId) : undefined,
   });
 }
