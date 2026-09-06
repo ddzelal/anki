@@ -8,6 +8,9 @@ interface Lesson { id: number; naziv: string; redosled: number; brojReci?: numbe
 interface Word { id: number; lessonId: number; lesson: string; front: string; back: string; key: string; arhivirana: boolean }
 interface Group { courseId: string; courseName: string | null; groupId: string; groupName: string | null }
 interface Rule { id: number; courseId: string; courseName: string | null; groupId: string; groupName: string | null; lessonId: number; lesson: string; openFrom: string | null; otvorena: boolean }
+interface LessonSummary { lessonId: number; ukupno: number; otvoreno: number; rezim: 'cela' | 'delimicno' | 'zatvorena' }
+interface WordAccess { id: number; front: string; back: string; otvorena: boolean }
+interface Izbor { lessonId: number; reci: WordAccess[]; izabrane: Set<number>; filter: string }
 interface MoodleCourse { id: number; fullname: string; shortname: string }
 interface MoodleGroup { id: number; name: string }
 interface StudentRow { id: number; sub: string; ime: string | null; brojGrupa: number; napredak: number; poslednjiPut: string | null }
@@ -375,7 +378,8 @@ function RedReci({
  *
  * Ranije je ovde stajala matrica 16 lekcija × 22 grupe. Posao je u stvari mnogo prostiji:
  * "ova grupa je stigla do lekcije 5". Zato je glavni potez jedan izbor („Otvoreno do…"),
- * a pojedinačni prekidači ostaju za izuzetke.
+ * prekidač po lekciji je za izuzetke, a „izaberi reči" za najfiniji nivo — ono što je
+ * Google Sheet imao kao kvačicu po reči po grupi.
  */
 function TabRaspored({ javi, pukloJe }: TabProps) {
   const [kursevi, setKursevi] = useState<MoodleCourse[]>([]);
@@ -389,14 +393,29 @@ function TabRaspored({ javi, pukloJe }: TabProps) {
   const [grupa, setGrupa] = useState('');
   const [lekcije, setLekcije] = useState<Lesson[]>([]);
   const [pravila, setPravila] = useState<Rule[]>([]);
+  const [ucitanSazetak, setUcitanSazetak] = useState<{ kljuc: string; redovi: LessonSummary[] }>({
+    kljuc: '',
+    redovi: [],
+  });
+  const [izbor, setIzbor] = useState<Izbor | null>(null);
   const [ucitava, setUcitava] = useState(true);
   const [radi, setRadi] = useState(false);
   const [pregled, setPregled] = useState(false);
+
+  const kljuc = `${kurs}::${grupa}`;
+  const sazetak = ucitanSazetak.kljuc === kljuc ? ucitanSazetak.redovi : [];
 
   const ucitajPravila = useCallback(async () => {
     const d = await api<{ lekcije: Lesson[]; pravila: Rule[] }>('/api/admin/access');
     setLekcije(d.lekcije);
     setPravila(d.pravila);
+  }, []);
+
+  const ucitajSazetak = useCallback(async (c: string, g: string) => {
+    const d = await api<{ pregled: LessonSummary[] }>(
+      `/api/admin/access/words?courseId=${c}&groupId=${g}`,
+    );
+    setUcitanSazetak({ kljuc: `${c}::${g}`, redovi: d.pregled });
   }, []);
 
   useEffect(() => {
@@ -421,44 +440,52 @@ function TabRaspored({ javi, pukloJe }: TabProps) {
       .catch(pukloJe);
   }, [kurs, pukloJe]);
 
+  useEffect(() => {
+    if (!kurs || !grupa) return;
+    api<{ pregled: LessonSummary[] }>(`/api/admin/access/words?courseId=${kurs}&groupId=${grupa}`)
+      .then((d) => setUcitanSazetak({ kljuc: `${kurs}::${grupa}`, redovi: d.pregled }))
+      .catch(pukloJe);
+  }, [kurs, grupa, pukloJe]);
+
   const imeKursa = kursevi.find((k) => String(k.id) === kurs)?.fullname ?? null;
   const imeGrupe = grupe.find((g) => String(g.id) === grupa)?.name ?? null;
 
   const mojaPravila = pravila.filter((p) => p.courseId === kurs && p.groupId === grupa);
   const pravilo = (l: Lesson) => mojaPravila.find((p) => p.lessonId === l.id);
-  const otvorenih = mojaPravila.length;
+  const stanje = (l: Lesson): LessonSummary =>
+    sazetak.find((s) => s.lessonId === l.id) ?? {
+      lessonId: l.id,
+      ukupno: l.brojReci ?? 0,
+      otvoreno: 0,
+      rezim: 'zatvorena',
+    };
 
-  /** Do koje lekcije je otvoreno u nizu (0 = nijedna, N = prvih N zaredom). */
+  const otvorenihLekcija = lekcije.filter((l) => stanje(l).rezim !== 'zatvorena').length;
+  const otvorenihReci = sazetak.reduce((n, s) => n + s.otvoreno, 0);
+  const imaDelimicnih = sazetak.some((s) => s.rezim === 'delimicno');
+
+  /** Do koje lekcije je otvorena CELA lekcija u nizu (0 = nijedna). */
   const doLekcije = (() => {
     let n = 0;
     for (const l of lekcije) {
-      if (pravilo(l)) n++;
+      if (stanje(l).rezim === 'cela') n++;
       else break;
     }
     return n;
   })();
-  const imaRupa = otvorenih > 0 && otvorenih !== doLekcije;
+  const rucno = imaDelimicnih || (otvorenihLekcija > 0 && otvorenihLekcija !== doLekcije);
 
-  async function postavi(lessonIds: number[]) {
+  async function osvezi() {
+    await Promise.all([ucitajPravila(), ucitajSazetak(kurs, grupa)]);
+  }
+
+  async function uradi(fn: () => Promise<void>, poruka: string) {
     if (!kurs || !grupa) return;
     setRadi(true);
     try {
-      await api('/api/admin/access/bulk', {
-        method: 'POST',
-        body: JSON.stringify({
-          courseId: kurs,
-          courseName: imeKursa,
-          groupId: grupa,
-          groupName: imeGrupe,
-          lessonIds,
-        }),
-      });
-      await ucitajPravila();
-      javi(
-        lessonIds.length === 0
-          ? `Sve zatvoreno za „${imeGrupe}".`
-          : `Otvoreno ${lessonIds.length} ${lessonIds.length === 1 ? 'lekcija' : 'lekcija'} za „${imeGrupe}".`,
-      );
+      await fn();
+      await osvezi();
+      javi(poruka);
     } catch (e) {
       pukloJe(e);
     } finally {
@@ -466,33 +493,87 @@ function TabRaspored({ javi, pukloJe }: TabProps) {
     }
   }
 
-  async function prebaci(l: Lesson) {
-    const trenutne = lekcije.filter((x) => pravilo(x)).map((x) => x.id);
-    const nove = pravilo(l) ? trenutne.filter((id) => id !== l.id) : [...trenutne, l.id];
-    await postavi(nove);
+  const identitet = { courseId: kurs, courseName: imeKursa, groupId: grupa, groupName: imeGrupe };
+
+  /** Grubi potez: cele lekcije 1..n, sve ostalo zatvoreno, izbori po reči se brišu. */
+  function postaviDoLekcije(n: number) {
+    const lessonIds = lekcije.slice(0, n).map((l) => l.id);
+    setIzbor(null);
+    uradi(
+      () =>
+        api('/api/admin/access/bulk', {
+          method: 'POST',
+          body: JSON.stringify({ ...identitet, lessonIds }),
+        }),
+      n === 0 ? `Sve zatvoreno za „${imeGrupe}".` : `Otvoreno ${n} lekcija za „${imeGrupe}".`,
+    );
   }
 
-  async function postaviDatum(l: Lesson, datum: string) {
-    setRadi(true);
-    try {
-      await api('/api/admin/access', {
-        method: 'POST',
-        body: JSON.stringify({
-          courseId: kurs,
-          courseName: imeKursa,
-          groupId: grupa,
-          groupName: imeGrupe,
+  /** Prekidač: cela lekcija ili ništa. Briše izbor reči za tu lekciju. */
+  function prebaci(l: Lesson) {
+    const zatvorena = stanje(l).rezim === 'zatvorena';
+    if (izbor?.lessonId === l.id) setIzbor(null);
+    uradi(
+      () =>
+        zatvorena
+          ? api('/api/admin/access', {
+              method: 'POST',
+              body: JSON.stringify({ ...identitet, lessonId: l.id, openFrom: null }),
+            })
+          : api(
+              `/api/admin/access?courseId=${kurs}&groupId=${grupa}&lessonId=${l.id}`,
+              { method: 'DELETE' },
+            ),
+      zatvorena ? `${l.naziv}: cela lekcija otvorena.` : `${l.naziv} zatvorena.`,
+    );
+  }
+
+  function postaviDatum(l: Lesson, datum: string) {
+    uradi(
+      () =>
+        api('/api/admin/access', {
+          method: 'POST',
+          body: JSON.stringify({ ...identitet, lessonId: l.id, openFrom: datum || null }),
+        }),
+      datum ? `${l.naziv} se otvara ${datum}.` : `${l.naziv} otvorena odmah.`,
+    );
+  }
+
+  function otvoriIzbor(l: Lesson) {
+    if (izbor?.lessonId === l.id) {
+      setIzbor(null);
+      return;
+    }
+    api<{ reci: WordAccess[] }>(
+      `/api/admin/access/words?courseId=${kurs}&groupId=${grupa}&lessonId=${l.id}`,
+    )
+      .then((d) =>
+        setIzbor({
           lessonId: l.id,
-          openFrom: datum || null,
+          reci: d.reci,
+          izabrane: new Set(d.reci.filter((r) => r.otvorena).map((r) => r.id)),
+          filter: '',
         }),
-      });
-      await ucitajPravila();
-      javi(datum ? `${l.naziv} se otvara ${datum}.` : `${l.naziv} otvorena odmah.`);
-    } catch (e) {
-      pukloJe(e);
-    } finally {
-      setRadi(false);
-    }
+      )
+      .catch(pukloJe);
+  }
+
+  function sacuvajIzbor(l: Lesson) {
+    if (!izbor) return;
+    const wordIds = [...izbor.izabrane];
+    setIzbor(null);
+    uradi(
+      () =>
+        api('/api/admin/access/words', {
+          method: 'POST',
+          body: JSON.stringify({ ...identitet, lessonId: l.id, wordIds }),
+        }),
+      wordIds.length === 0
+        ? `${l.naziv}: nijedna reč nije otvorena.`
+        : wordIds.length === izbor.reci.length
+          ? `${l.naziv}: cela lekcija otvorena.`
+          : `${l.naziv}: otvoreno ${wordIds.length} od ${izbor.reci.length} reči.`,
+    );
   }
 
   if (ucitava) {
@@ -529,6 +610,7 @@ function TabRaspored({ javi, pukloJe }: TabProps) {
               onChange={(e) => {
                 setKurs(e.target.value);
                 setGrupa('');
+                setIzbor(null);
               }}
             >
               <option value="">— izaberi kurs —</option>
@@ -544,7 +626,10 @@ function TabRaspored({ javi, pukloJe }: TabProps) {
             <select
               className={inputCls}
               value={grupa}
-              onChange={(e) => setGrupa(e.target.value)}
+              onChange={(e) => {
+                setGrupa(e.target.value);
+                setIzbor(null);
+              }}
               disabled={!kurs || grupe.length === 0}
             >
               <option value="">
@@ -563,20 +648,17 @@ function TabRaspored({ javi, pukloJe }: TabProps) {
       {grupa && (
         <Kartica
           naslov={`2. Šta uči „${imeGrupe}"`}
-          opis="Najčešći potez je jedan: dokle je grupa stigla. Pojedinačni prekidači ispod su za izuzetke."
+          opis="Najčešći potez je jedan: dokle je grupa stigla. Ispod toga ide sitnije — po lekciji, pa i po reči."
         >
-          <div className="flex flex-wrap items-center gap-2 mb-5 p-3 rounded-xl bg-ulum-cream/50">
+          <div className="flex flex-wrap items-center gap-2 mb-2 p-3 rounded-xl bg-ulum-cream/50">
             <span className="text-sm font-medium text-ulum-ink">Otvoreno do:</span>
             <select
               className="px-3 py-2 rounded-lg bg-white ring-1 ring-ulum-cream focus:ring-ulum-blue/40 focus:outline-none text-sm font-medium"
-              value={imaRupa ? '' : String(doLekcije)}
+              value={rucno ? '' : String(doLekcije)}
               disabled={radi}
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                postavi(lekcije.slice(0, n).map((l) => l.id));
-              }}
+              onChange={(e) => postaviDoLekcije(Number(e.target.value))}
             >
-              {imaRupa && <option value="">— ručno izabrano —</option>}
+              {rucno && <option value="">— ručno izabrano —</option>}
               <option value="0">ništa nije otvoreno</option>
               {lekcije.map((l, i) => (
                 <option key={l.id} value={i + 1}>
@@ -585,60 +667,100 @@ function TabRaspored({ javi, pukloJe }: TabProps) {
               ))}
             </select>
             <span className="text-xs text-ulum-ink/60">
-              trenutno otvoreno: <b>{otvorenih}</b> od {lekcije.length}
+              trenutno: <b>{otvorenihReci}</b> reči u <b>{otvorenihLekcija}</b> od {lekcije.length} lekcija
             </span>
           </div>
+          <p className="mb-5 text-xs text-ulum-ink/45 leading-relaxed">
+            &bdquo;Otvoreno do…&ldquo; postavlja <b>cele lekcije</b> i poništava pojedinačno izabrane reči.
+          </p>
 
           <ul className="space-y-1.5">
             {lekcije.map((l) => {
+              const st = stanje(l);
               const p = pravilo(l);
+              const biran = izbor?.lessonId === l.id;
               return (
-                <li
-                  key={l.id}
-                  className={`flex flex-wrap items-center gap-3 px-3 py-2.5 rounded-xl transition ${
-                    p ? 'bg-ulum-green/10' : 'bg-ulum-paper'
-                  }`}
-                >
-                  <button
-                    onClick={() => prebaci(l)}
-                    disabled={radi}
-                    aria-label={p ? `Zatvori ${l.naziv}` : `Otvori ${l.naziv}`}
-                    className={`relative w-11 h-6 shrink-0 rounded-full transition disabled:opacity-50 ${
-                      p ? 'bg-ulum-green' : 'bg-ulum-ink/15'
+                <li key={l.id} className="space-y-1.5">
+                  <div
+                    className={`flex flex-wrap items-center gap-3 px-3 py-2.5 rounded-xl transition ${
+                      st.rezim === 'cela'
+                        ? 'bg-ulum-green/10'
+                        : st.rezim === 'delimicno'
+                          ? 'bg-ulum-yellow/20'
+                          : 'bg-ulum-paper'
                     }`}
                   >
-                    <span
-                      className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-all ${
-                        p ? 'left-[22px]' : 'left-0.5'
+                    <button
+                      onClick={() => prebaci(l)}
+                      disabled={radi}
+                      aria-label={st.rezim === 'zatvorena' ? `Otvori ${l.naziv}` : `Zatvori ${l.naziv}`}
+                      title={
+                        st.rezim === 'delimicno'
+                          ? 'Zatvori celu lekciju (poništava izbor reči)'
+                          : st.rezim === 'cela'
+                            ? 'Zatvori lekciju'
+                            : 'Otvori celu lekciju'
+                      }
+                      className={`relative w-11 h-6 shrink-0 rounded-full transition disabled:opacity-50 ${
+                        st.rezim === 'cela'
+                          ? 'bg-ulum-green'
+                          : st.rezim === 'delimicno'
+                            ? 'bg-ulum-yellow'
+                            : 'bg-ulum-ink/15'
                       }`}
-                    />
-                  </button>
-
-                  <span className="flex-1 min-w-[120px] text-sm font-medium text-ulum-ink">
-                    {l.naziv}
-                    <span className="ml-2 text-xs font-normal text-ulum-ink/40">
-                      {l.brojReci ?? 0} reči
-                    </span>
-                  </span>
-
-                  {p && (
-                    <span className="flex items-center gap-2">
-                      {p.otvorena ? (
-                        <span className="text-xs font-medium text-ulum-green-dark">otvoreno</span>
-                      ) : (
-                        <span className="text-xs font-medium text-ulum-ink/60">
-                          čeka {p.openFrom}
-                        </span>
-                      )}
-                      <input
-                        type="date"
-                        value={p.openFrom ?? ''}
-                        disabled={radi}
-                        onChange={(e) => postaviDatum(l, e.target.value)}
-                        title="Zakaži otvaranje za kasnije (prazno = odmah)"
-                        className="w-[128px] text-[11px] px-2 py-1 rounded-md bg-white ring-1 ring-ulum-cream focus:outline-none focus:ring-ulum-blue/40"
+                    >
+                      <span
+                        className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-all ${
+                          st.rezim === 'zatvorena' ? 'left-0.5' : st.rezim === 'cela' ? 'left-[22px]' : 'left-3'
+                        }`}
                       />
+                    </button>
+
+                    <span className="flex-1 min-w-[120px] text-sm font-medium text-ulum-ink">
+                      {l.naziv}
+                      <span className="ml-2 text-xs font-normal text-ulum-ink/40">
+                        {st.rezim === 'delimicno'
+                          ? `${st.otvoreno} od ${st.ukupno} reči`
+                          : `${st.ukupno} reči`}
+                      </span>
                     </span>
+
+                    <button
+                      onClick={() => otvoriIzbor(l)}
+                      disabled={radi || st.ukupno === 0}
+                      className="text-xs font-medium text-ulum-blue/80 hover:text-ulum-blue disabled:opacity-40 shrink-0"
+                    >
+                      {biran ? '▾ zatvori' : '▸ izaberi reči'}
+                    </button>
+
+                    {st.rezim === 'cela' && p && (
+                      <span className="flex items-center gap-2">
+                        {p.otvorena ? (
+                          <span className="text-xs font-medium text-ulum-green-dark">otvoreno</span>
+                        ) : (
+                          <span className="text-xs font-medium text-ulum-ink/60">čeka {p.openFrom}</span>
+                        )}
+                        <input
+                          type="date"
+                          value={p.openFrom ?? ''}
+                          disabled={radi}
+                          onChange={(e) => postaviDatum(l, e.target.value)}
+                          title="Zakaži otvaranje za kasnije (prazno = odmah)"
+                          className="w-[128px] text-[11px] px-2 py-1 rounded-md bg-white ring-1 ring-ulum-cream focus:outline-none focus:ring-ulum-blue/40"
+                        />
+                      </span>
+                    )}
+                  </div>
+
+                  {biran && izbor && (
+                    <IzborReci
+                      lekcija={l}
+                      izbor={izbor}
+                      radi={radi}
+                      promeni={setIzbor}
+                      sacuvaj={() => sacuvajIzbor(l)}
+                      odustani={() => setIzbor(null)}
+                    />
                   )}
                 </li>
               );
@@ -677,18 +799,125 @@ function TabRaspored({ javi, pukloJe }: TabProps) {
                     </span>
                   </span>
                   <span className="text-xs text-ulum-ink/60 shrink-0">
-                    {n} {n === 1 ? 'lekcija' : 'lekcija'} otvoreno
+                    {n} {n === 1 ? 'cela lekcija' : 'celih lekcija'}
                   </span>
                 </li>
               );
             })}
             {pravila.length === 0 && (
-              <li className="text-sm text-ulum-ink/50">Nijedna grupa još nema otvorenu lekciju.</li>
+              <li className="text-sm text-ulum-ink/50">Nijedna grupa još nema otvorenu celu lekciju.</li>
             )}
           </ul>
         )}
+        <p className="mt-3 text-xs text-ulum-ink/45">
+          Ovde se broje samo cele lekcije. Grupe kojima su birane pojedinačne reči vide se
+          kad ih izabereš gore.
+        </p>
       </Kartica>
     </>
+  );
+}
+
+/**
+ * Kvačica po reči — ono što je Sheet imao kao kolonu po grupi.
+ * Retko treba, zato je sklonjeno iza „izaberi reči" umesto da stoji stalno otvoreno.
+ */
+function IzborReci({
+  lekcija,
+  izbor,
+  radi,
+  promeni,
+  sacuvaj,
+  odustani,
+}: {
+  lekcija: Lesson;
+  izbor: Izbor;
+  radi: boolean;
+  promeni: (i: Izbor) => void;
+  sacuvaj: () => void;
+  odustani: () => void;
+}) {
+  const trazi = izbor.filter.trim().toLowerCase();
+  const vidljive = trazi
+    ? izbor.reci.filter(
+        (r) => r.front.toLowerCase().includes(trazi) || r.back.toLowerCase().includes(trazi),
+      )
+    : izbor.reci;
+
+  const prebaciRec = (id: number) => {
+    const s = new Set(izbor.izabrane);
+    if (s.has(id)) s.delete(id);
+    else s.add(id);
+    promeni({ ...izbor, izabrane: s });
+  };
+
+  const promenjeno =
+    izbor.izabrane.size !== izbor.reci.filter((r) => r.otvorena).length ||
+    izbor.reci.some((r) => r.otvorena !== izbor.izabrane.has(r.id));
+
+  return (
+    <div className="ml-4 mb-2 p-4 rounded-xl bg-white ring-1 ring-ulum-cream">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <span className="text-sm font-medium text-ulum-ink">
+          {lekcija.naziv}: izabrano <b>{izbor.izabrane.size}</b> od {izbor.reci.length}
+        </span>
+        <span className="flex-1" />
+        <button
+          onClick={() => promeni({ ...izbor, izabrane: new Set(izbor.reci.map((r) => r.id)) })}
+          className="text-xs font-medium px-2 py-1 rounded-md bg-ulum-paper hover:bg-ulum-cream"
+        >
+          Sve
+        </button>
+        <button
+          onClick={() => promeni({ ...izbor, izabrane: new Set() })}
+          className="text-xs font-medium px-2 py-1 rounded-md bg-ulum-paper hover:bg-ulum-cream"
+        >
+          Nijedna
+        </button>
+        <input
+          value={izbor.filter}
+          onChange={(e) => promeni({ ...izbor, filter: e.target.value })}
+          placeholder="pretraži…"
+          className="w-32 text-xs px-2 py-1 rounded-md bg-ulum-paper focus:outline-none focus:ring-1 focus:ring-ulum-blue/40"
+        />
+      </div>
+
+      <ul className="max-h-72 overflow-y-auto grid sm:grid-cols-2 gap-x-4 gap-y-0.5 pr-1">
+        {vidljive.map((r) => (
+          <li key={r.id}>
+            <label className="flex items-center gap-2 px-2 py-1 rounded-md hover:bg-ulum-paper cursor-pointer">
+              <input
+                type="checkbox"
+                checked={izbor.izabrane.has(r.id)}
+                onChange={() => prebaciRec(r.id)}
+                className="w-4 h-4 accent-ulum-green shrink-0"
+              />
+              <span className="text-sm text-ulum-ink truncate" dir="auto">
+                {r.front}
+              </span>
+              <span className="text-xs text-ulum-ink/45 truncate">{r.back}</span>
+            </label>
+          </li>
+        ))}
+        {vidljive.length === 0 && (
+          <li className="text-sm text-ulum-ink/50 px-2 py-1">Nema reči za tu pretragu.</li>
+        )}
+      </ul>
+
+      <div className="flex items-center gap-2 mt-3">
+        <Dugme onClick={sacuvaj} disabled={radi || !promenjeno}>
+          Sačuvaj izbor
+        </Dugme>
+        <Dugme onClick={odustani} vrsta="tiho">
+          Odustani
+        </Dugme>
+        {izbor.izabrane.size === izbor.reci.length && (
+          <span className="text-xs text-ulum-ink/50">
+            Sve izabrano = cela lekcija, pa se i nove reči same uključe.
+          </span>
+        )}
+      </div>
+    </div>
   );
 }
 /* ────────────────────────────── KO ŠTA VIDI ────────────────────────────── */

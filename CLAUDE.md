@@ -26,9 +26,24 @@ Prethodne arhitekture (za kontekst pri čitanju starih commit-ova): (1) sync iz 
 `lib/access.ts` → `visibleWords(userId, { isAdmin, mode })`:
 
 ```
-vidljivo = (lekcije otvorene nekoj mojoj grupi, čiji je datum otvaranja stigao)
+vidljivo = (ono što je otvoreno nekoj mojoj grupi, čiji je datum otvaranja stigao)
            ∪ (sve na čemu već imam napredak)
 ```
+
+„Otvoreno grupi" ima **dva nivoa, finiji nadjačava grublji**:
+
+| izvor | značenje |
+|---|---|
+| red u `anki_word_access` | ta reč, bez obzira na lekciju (`allowed` true/false) |
+| nema reda | reč prati svoju lekciju iz `anki_access` |
+
+Zato lekcija znači „cela lekcija, uključujući i reči koje tek dodam", a skup redova po reči znači
+„tačno ove reči". Da se ne mešaju, `setLessonWords` održava **invarijantu**: lekcija sa izuzecima
+NEMA red u `anki_access`. Sve tri operacije koje otvaraju/zatvaraju celu lekciju (`setAccess`,
+`removeAccess`, `setGroupLessons`) zato brišu izuzetke za tu lekciju.
+
+Ocenjivanje je **po grupi, ne globalno**: ako grupa A izuzme reč a grupa B je otvori, student
+u obe je vidi. Ovo je Sheet imao kao kvačicu po reči po grupi i traženo je nazad 2026-09-06.
 
 Onaj `∪` je **zaštita i ne sme se ukloniti**. Bez njega svaka izmena pristupa (grupa, datum,
 režim) studentu izgleda kao da mu se napredak resetovao — to je bio prijavljeni produkcijski bag.
@@ -46,7 +61,8 @@ Deljeni projekat (hostuje i courts/booking app). **Naše tabele su isključivo `
 |---|---|
 | `anki_lessons` | lekcije (`naziv` unique, `redosled`) |
 | `anki_words` | reči (`front`, `back`, `lesson_id`, `card_key` unique, `arhivirana`) |
-| `anki_access` | ko/kada vidi: `(course_id, group_id, lesson_id)` unique + `open_from date` |
+| `anki_access` | cela lekcija grupi: `(course_id, group_id, lesson_id)` unique + `open_from date` |
+| `anki_word_access` | izuzetak po reči: `(course_id, group_id, word_id)` unique + `allowed bool` |
 | `anki_user_groups` | članstvo iz Moodle-a, PK `(user_id, course_id, group_id)` |
 | `anki_settings` | `key`/`value` podešavanja |
 | `anki_users` | `moodle_sub` (= Moodle user id) → interni `id` |
@@ -119,10 +135,11 @@ obarao niz na nulu, što je pogodilo 145 od 148 studenata i bilo glavni razlog p
 - `/admin` je zaštićen serverski (`app/admin/layout.tsx` → redirect), a svaka `/api/admin/*` ruta
   dodatno proverava `isAdmin` kroz `withAdmin` (`lib/api.ts`).
 - Panel ima četiri kartice: Reči · Raspored · Ko šta vidi (simulator + upozorenja) · Podešavanja.
-  Raspored radi **jedna grupa = jedan ekran**: kurs i grupa se biraju iz živih Moodle lista, a
-  glavni potez je „Otvoreno do: Lekcija N" (`/api/admin/access/bulk` postavlja tačno taj skup
-  jednim pozivom). Matrica 16×22 je namerno uklonjena — bila je prekomplikovana za posao koji
-  se svodi na „dokle je grupa stigla".
+  Raspored radi **jedna grupa = jedan ekran**, u tri nivoa finoće:
+  „Otvoreno do: Lekcija N" (`/api/admin/access/bulk`, grubi potez — briše izuzetke po reči) ·
+  prekidač po lekciji (`/api/admin/access`) · „izaberi reči" po lekciji (`/api/admin/access/words`).
+  Matrica 16×22 je namerno uklonjena — bila je prekomplikovana za posao koji se svodi na
+  „dokle je grupa stigla".
 - **Bez sesije nema pristupa u produkciji.** `resolveUser` vraća `null`, rute vraćaju 401,
   a korisnik ide na `/nije-prijavljen`. Dev fallback (`dev-local`) radi samo van produkcije.
 
@@ -136,6 +153,8 @@ Sve prate isti obrazac: `pool` iz `lib/db`, transakcija gde je potrebno, **dry-r
 | `pnpm migrate` | uvoz iz Sheet-a u bazu (jednokratno, odrađeno) |
 | `pnpm recap` | skrati termine preko `maximum_interval` |
 | `pnpm verify` | dokaz da nijedan student ne gubi reči iz vidokruga |
+| `pnpm proveri-pristup` | regresija za pristup po reči (testni korisnik, sam se briše) |
+| `pnpm proveri-reci` | poredi stari Sheet sa bazom reč po reč |
 | `pnpm sync-groups` | popuni `anki_user_groups` iz Moodle-a za sve upisane |
 | `pnpm typecheck` / `pnpm lint` | pre svakog commit-a |
 

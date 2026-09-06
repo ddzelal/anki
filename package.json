@@ -12,7 +12,8 @@
     "recap": "tsx --env-file=.env.local scripts/recap-intervals.ts",
     "verify": "tsx --env-file=.env.local scripts/verify-visibility.ts",
     "sync-groups": "tsx --env-file=.env.local scripts/sync-groups.ts",
-    "proveri-reci": "tsx --env-file=.env.local scripts/compare-sheet.ts"
+    "proveri-reci": "tsx --env-file=.env.local scripts/compare-sheet.ts",
+    "proveri-pristup": "tsx --env-file=.env.local scripts/verify-word-access.ts"
   },
   "dependencies": {
     "googleapis": "^173.0.0",

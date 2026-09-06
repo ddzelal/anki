@@ -29,15 +29,37 @@ Levo su lekcije, desno reči te lekcije.
 
 **1. Izaberi kurs** iz padajuće liste → **2. izaberi grupu** → **3. reci dokle je stigla.**
 
-Glavni potez je jedan izbor: **„Otvoreno do: `Lekcija 5`"**. To otvori lekcije 1–5 i zatvori
-ostale. Kad grupa napreduje, promeniš na `Lekcija 6` i gotovo.
+Kontrola ide u tri nivoa finoće — koristi najgrublji koji ti posao dozvoljava:
 
-Ispod stoji spisak svih lekcija sa prekidačem, za izuzetke — ako nekoj grupi treba baš
+### Nivo 1 — cele lekcije odjednom (svakodnevni potez)
+
+Jedan izbor: **„Otvoreno do: `Lekcija 5`"**. To otvori lekcije 1–5 i zatvori ostale.
+Kad grupa napreduje, promeniš na `Lekcija 6` i gotovo.
+
+> Ovo je grubi potez: postavlja **cele lekcije** i poništava reči izabrane pojedinačno.
+
+### Nivo 2 — pojedinačna lekcija (prekidač)
+
+Spisak lekcija ispod ima prekidač po lekciji, za izuzetke — ako nekoj grupi treba baš
 određena lekcija van niza, uključi je ručno.
 
 Pored svake otvorene lekcije je i **polje za datum**: upiši datum i lekcija se otvara sama
 tog dana (dotle piše „čeka"). Prazno = otvoreno odmah. Tako možeš unapred rasporediti ceo
 semestar i više se ne vraćati.
+
+### Nivo 3 — pojedinačne reči (ono što je Sheet imao)
+
+Pored svake lekcije stoji **„izaberi reči"**. Otvori ga i dobiješ kvačicu po reči, baš kao
+kolona po grupi u starom Sheet-u — samo za jednu grupu i jednu lekciju odjednom, pa je pregledno.
+Ima `Sve`, `Nijedna` i pretragu, a lekcija onda u spisku piše **žuto: `42 od 78 reči`**.
+
+Kada je to korisno: grupa treba samo prvi deo lekcije; ili joj daš baš određene reči
+iz kasnije lekcije pre ostalih.
+
+> **Razlika koju vredi znati.** Ako je **cela** lekcija otvorena, reč koju dodaš sutra u nju
+> ta grupa **dobija automatski**. Ako si birao pojedinačne reči, dobija **tačno one koje si
+> kvačirao** — nova reč se ne uvlači sama. Zato: kvačiraj `Sve` kad hoćeš celu lekciju,
+> nemoj ručno da čekiraš svih 78.
 
 > Kursevi i grupe se čitaju **uživo iz Moodle-a** — biraš iz liste, ništa se ne kuca.
 > Zato ime grupe više ne može da se razmimoiđe sa Moodle-om, što je ranije bio čest
@@ -46,7 +68,8 @@ semestar i više se ne vraćati.
 > **Zatvaranje lekcije ne oduzima napredak.** Student koji je već počeo tu lekciju nastavlja
 > da ponavlja svoje reči. Zatvaranje samo sprečava da dobije **nove** reči iz nje.
 
-Na dnu je „Pregled svih grupa" — ko koliko lekcija ima otvoreno, za brzu proveru.
+Na dnu je „Pregled svih grupa" — ko koliko **celih** lekcija ima otvoreno, za brzu proveru.
+Grupe kojima si birao pojedinačne reči tu se ne broje; njih vidiš kad ih izabereš gore.
 
 **Novog studenta dodaješ u Moodle-u** (kurs → Participants → Groups). Kad sledeći put uđe u
 kartice, aplikacija sama pokupi njegovu grupu.
