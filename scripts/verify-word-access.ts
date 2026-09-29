@@ -36,7 +36,7 @@ async function main() {
     `select l.id, l.naziv, count(w.id)::int n from public.anki_lessons l
      join public.anki_words w on w.lesson_id=l.id and w.arhivirana=false
      group by l.id, l.naziv order by l.redosled limit 2`);
-  const [L1, L2] = lek.map((r:any) => ({ id: Number(r.id), naziv: String(r.naziv), n: Number(r.n) }));
+  const [L1, L2] = lek.map((r: { id: unknown; naziv: unknown; n: unknown }) => ({ id: Number(r.id), naziv: String(r.naziv), n: Number(r.n) }));
   console.log(`Testne lekcije: ${L1.naziv} (${L1.n} reči), ${L2.naziv} (${L2.n} reči)\n`);
 
   const vidi = async () => (await visibleWords(uid, { isAdmin: false, mode: 'groups' })).length;
@@ -111,7 +111,7 @@ async function main() {
   const vidljive = await visibleWords(uid, { isAdmin: false, mode: 'groups' });
   const set = new Set(vidljive.map(w=>w.key));
   proveri('sve reči sa napretkom su i dalje vidljive',
-    mojiKljucevi.every((r:any)=>set.has(String(r.card_key))), `${vidljive.length} vidljivih`);
+    mojiKljucevi.every((r: { card_key: unknown })=>set.has(String(r.card_key))), `${vidljive.length} vidljivih`);
 
   // čišćenje
   await pool.query(`delete from public.anki_word_access where course_id=$1`, [KURS]);

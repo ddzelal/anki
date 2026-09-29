@@ -1092,7 +1092,7 @@ const POLJA: { key: string; label: string; opis: string; tip: 'broj' | 'izbor'; 
   { key: 'review_ahead_days', label: 'Vežbaj još — dana unapred', opis: 'Kad student sve uradi, koliko dana unapred sme da povuče kartice.', tip: 'broj' },
   {
     key: 'access_mode', label: 'Režim pristupa', tip: 'izbor',
-    opis: '&bdquo;Otvoreno svima&ldquo; ignoriše grupe i svako vidi sve. &bdquo;Po grupama&ldquo; primenjuje raspored.',
+    opis: '„Otvoreno svima“ ignoriše grupe i svako vidi sve. „Po grupama“ primenjuje raspored.',
     opcije: [['open', 'Otvoreno svima'], ['groups', 'Po grupama (primeni raspored)']],
   },
 ];
